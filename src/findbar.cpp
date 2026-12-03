@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 
 #include "findbar.h"
 
@@ -14,7 +14,7 @@
 #include "ui/text_field.h"
 #include "ui/theme.h"
 
-#include "TerminalView.h"
+#include "terminalview.h"
 
 using namespace cutefish::ui;
 using cutefish::i18n::tr;
@@ -49,17 +49,17 @@ static Color tint(Color base, Color overlay)
     return Color{channel(base.r, overlay.r), channel(base.g, overlay.g), channel(base.b, overlay.b), base.a};
 }
 
-FindBar::FindBar(Konsole::TerminalView* terminal)
+FindBar::FindBar(term::TerminalView* terminal)
     : m_terminal(terminal)
     , m_field(addChild<FindField>())
     , m_previous(addChild<HeaderButton>(std::string(), 28))
     , m_next(addChild<HeaderButton>(std::string(), 28))
     , m_close(addChild<HeaderButton>("close", 28))
 {
-    setName("findBar");
+    setName("find:bar");
     setVisible(false);
 
-    m_field->setName("findField");
+    m_field->setName("find:field");
     m_field->setFrameVisible(false);
     m_field->setTextMargins(0, 0);
     m_previous->setGlyph("chevron-up", 16);

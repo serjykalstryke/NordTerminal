@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 
 #include "terminalwindow.h"
 
@@ -26,8 +26,9 @@
 #include "ui/window_header.h"
 #include "ui/window_tab_bar.h"
 
-#include "TerminalSession.h"
-#include "TerminalView.h"
+#include "colorschemes.h"
+#include "session.h"
+#include "terminalview.h"
 
 #include "processhelper.h"
 #include "settingsdialog.h"
@@ -41,9 +42,12 @@ using cutefish::i18n::tr;
 using cutefish::i18n::trn;
 namespace strings = cutefish::base::strings;
 
-static constexpr double kHeaderHeight = 40;
-// The tab bar's row under the header, shown with more than one tab.
-static constexpr double kTabBarHeight = 38;
+static constexpr double kHeaderHeight = 32;
+static constexpr double kWindowControlSize = 16;
+// The tab bar's row under the header, shown with more than one tab: its
+// track as far under the window controls as they are from the top.
+static constexpr double kTabBarHeight = 34;
+static constexpr double kTrackBottom = 4;
 // What a tab dragged between windows of this process carries.
 static constexpr const char* kTabMimeType = "application/x-cutefish-terminal-tab";
 // The "+" button at the tab bar's end.
@@ -60,23 +64,24 @@ public:
     explicit Content(TerminalWindow* owner)
         : m_owner(owner)
     {
-        setName("content");
+        setName("window:content");
         pages = addChild<View>();
-        pages->setName("pages");
+        pages->setName("window:pages");
         tabBar = addChild<WindowTabBar>();
-        tabBar->setName("tabBar");
+        tabBar->setName("tabs:bar");
         tabBar->setTabWidthRange(140, 0);
         const double spacing = Theme::current().smallSpacing;
-        tabBar->setTrackInsets({spacing, 4, kNewTabStartGap + kNewTabButtonSize + kNewTabEndMargin, 4});
+        tabBar->setTrackInsets({spacing, 0, kNewTabStartGap + kNewTabButtonSize + kNewTabEndMargin, kTrackBottom});
         tabBar->setPressedFeedback(true);
         tabBar->setVisible(false);
         newTab = addChild<HeaderButton>("add", kNewTabButtonSize);
-        newTab->setName("newTab");
+        newTab->setName("tabs:new");
         newTab->setPlateAlphas({0.05, 0.10}, {0.05, 0.10});
         newTab->setVisible(false);
         header = addChild<WindowHeader>(kHeaderHeight);
-        header->setButtonMargin(4);
+        header->setButtonMargin(0);
         header->setButtonsCentered(true);
+        header->setButtonSize(kWindowControlSize);
     }
 
     WindowHeader* header;
@@ -98,7 +103,7 @@ protected:
         tabBar->setGeometry({0, kHeaderHeight, width, tabBarHeight});
         newTab->setVisible(tabsShown);
         newTab->setGeometry({width - kNewTabEndMargin - kNewTabButtonSize,
-                             kHeaderHeight + rounding::centeredStart(tabBarHeight, kNewTabButtonSize),
+                             kHeaderHeight + rounding::centeredStart(kTabBarHeight - kTrackBottom, kNewTabButtonSize),
                              kNewTabButtonSize, kNewTabButtonSize});
         const double top = barsHeight();
         pages->setGeometry({0, top, width, std::max(0.0, height - top)});
@@ -181,9 +186,9 @@ public:
     HeaderContent()
         : title(addChild<Label>())
     {
-        setName("headerContent");
-        title->setName("title");
-        title->setFontSize(13);
+        setName("header:content");
+        title->setName("header:title");
+        title->setFontSize(12);
         title->setWeight(500);
         title->setElide(Label::Elide::Middle);
     }
@@ -216,7 +221,7 @@ public:
         : m_owner(owner)
         , m_zoomLabel(addChild<Label>())
     {
-        setName("overlay");
+        setName("window:overlay");
         m_zoomLabel->setFontSize(13);
         m_zoomLabel->setWeight(500);
         m_zoomLabel->setVisible(false);
@@ -422,12 +427,12 @@ void TerminalWindow::zoom(int step)
 void TerminalWindow::applySettings()
 {
     m_colorScheme = m_settings.colorScheme();
-    const Konsole::ColorSchemeInfo info = Konsole::TerminalView::colorSchemeInfo(m_colorScheme);
-    m_terminalBackground = info.valid ? info.background : Color::rgb(0x1A1B26);
-    m_chromeForeground = info.valid ? info.foreground : Theme::current().text;
-    m_schemeColors.assign(info.colors.begin(), info.colors.end());
-    if (!info.valid)
-        m_schemeColors.clear();
+    const term::ColorScheme& scheme = term::colorScheme(m_colorScheme);
+    m_terminalBackground = Color::rgb(scheme.background);
+    m_chromeForeground = Color::rgb(scheme.foreground);
+    m_schemeColors.clear();
+    for (const uint32_t color : scheme.colors)
+        m_schemeColors.push_back(Color::rgb(color));
     // Dark when 0.2126 r + 0.7152 g + 0.0722 b < 0.5, channels from 0 to 1.
     m_chromeDark = (0.2126 * m_terminalBackground.r + 0.7152 * m_terminalBackground.g
                     + 0.0722 * m_terminalBackground.b) / 255.0 < 0.5;
@@ -554,7 +559,7 @@ void TerminalWindow::showPage(int index)
 void TerminalWindow::openNewTab()
 {
     if (TerminalPage* page = currentPage())
-        openTab(page->session().currentDir(), {}, m_currentIndex + 1);
+        openTab(page->session().inheritedDirectory(), {}, m_currentIndex + 1);
     else
         openTab("$HOME");
 }
@@ -691,7 +696,7 @@ void TerminalWindow::closeTab(int index)
 void TerminalWindow::confirmClose(const std::vector<TerminalPage*>& pages, std::function<void()> action)
 {
     const bool active = std::any_of(pages.begin(), pages.end(),
-                                    [](TerminalPage* page) { return page->session().hasActiveProcess(); });
+                                    [](TerminalPage* page) { return page->session().needsConfirmClose(); });
     if (!active) {
         action();
         return;
@@ -787,7 +792,7 @@ void TerminalWindow::moveTab(int from, int to)
 void TerminalWindow::newWindow()
 {
     TerminalPage* page = currentPage();
-    const std::string directory = page ? page->session().currentDir() : std::string();
+    const std::string directory = page ? page->session().inheritedDirectory() : std::string();
     Options options;
     options.startDirectory = directory.empty() ? "$HOME" : directory;
     m_windows.create(std::move(options));
@@ -797,7 +802,7 @@ void TerminalWindow::close()
 {
     if (!m_quitting) {
         if (std::any_of(m_pages.begin(), m_pages.end(),
-                        [](TerminalPage* page) { return page->session().hasActiveProcess(); })) {
+                        [](TerminalPage* page) { return page->session().needsConfirmClose(); })) {
             confirmClose(m_pages, [this] {
                 m_quitting = true;
                 close();
@@ -833,98 +838,6 @@ void TerminalWindow::toggleFullScreen()
 void TerminalWindow::flashBell()
 {
     m_overlay->flash();
-}
-
-void TerminalWindow::showSettings()
-{
-    if (!m_settingsDialog)
-        m_settingsDialog = std::make_unique<SettingsDialog>(this);
-    m_settingsDialog->show();
-}
-
-void TerminalWindow::showAbout()
-{
-    if (m_aboutDialog) {
-        m_aboutDialog->show();
-        return;
-    }
-
-    m_aboutDialog = std::make_unique<AboutDialog>(m_window.get());
-    m_aboutDialog->setName(tr("Terminal"));
-    m_aboutDialog->setDescription(tr("Runs a shell and the programs started in it."));
-    m_aboutDialog->setIconSource("utilities-terminal");
-    m_aboutDialog->onClosed = [this] {
-        std::shared_ptr<AboutDialog> doomed(std::move(m_aboutDialog));
-        cutefish::base::EventLoop::current()->post([doomed] {});
-    };
-    m_aboutDialog->show();
-}
-
-// A link in the output can name any scheme, and opening one starts whatever
-// program claims it; only web and mail links open without asking.
-void TerminalWindow::openLink(const std::string& url)
-{
-    const std::string lower = strings::toAsciiLower(url);
-    if (lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("mailto:")) {
-        ProcessHelper::openUrl(url);
-        return;
-    }
-
-    m_pendingLink = url;
-    showLinkConfirm();
-}
-
-void TerminalWindow::showLinkConfirm()
-{
-    if (!m_linkConfirm) {
-        m_linkConfirm = std::make_unique<ConfirmDialog>(m_window.get(), tr("Open this link?"));
-        m_linkConfirm->setConfirmText(tr("Open"));
-        m_linkConfirm->onAccepted = [this] { ProcessHelper::openUrl(m_pendingLink); };
-    }
-    const std::u16string utf16 = strings::utf8ToUtf16(m_pendingLink);
-    m_linkConfirm->setText(utf16.size() > 300 ? strings::utf16ToUtf8(utf16.substr(0, 299)) + "\xe2\x80\xa6"
-                                              : m_pendingLink);
-    m_linkConfirm->show();
-}
-
-// Line breaks in a paste run as if Enter were pressed, so a paste with any
-// waits here first.
-void TerminalWindow::confirmPaste(const std::string& text, std::function<void()> action)
-{
-    std::string trimmed = text;
-    while (!trimmed.empty() && trimmed.back() == '\n')
-        trimmed.pop_back();
-    const std::vector<std::string> lines = strings::split(trimmed, '\n');
-    std::vector<std::string> shown;
-    for (size_t i = 0; i < lines.size() && i < 4; ++i) {
-        const std::u16string line = strings::utf8ToUtf16(lines[i]);
-        shown.push_back(line.size() > 60 ? strings::utf16ToUtf8(line.substr(0, 59)) + "\xe2\x80\xa6" : lines[i]);
-    }
-    if (lines.size() > 4)
-        shown.push_back("\xe2\x80\xa6");
-
-    m_pasteLineCount = lines.size();
-    m_pastePreview = strings::join(shown, "\n");
-    m_pendingPaste = std::move(action);
-    showPasteConfirm();
-}
-
-void TerminalWindow::showPasteConfirm()
-{
-    if (!m_pasteConfirm) {
-        m_pasteConfirm = std::make_unique<ConfirmDialog>(m_window.get(), std::string());
-        m_pasteConfirm->setConfirmText(tr("Paste"));
-        m_pasteConfirm->onAccepted = [this] {
-            if (auto pending = std::exchange(m_pendingPaste, nullptr))
-                pending();
-        };
-        m_pasteConfirm->onRejected = [this] { m_pendingPaste = nullptr; };
-    }
-
-    m_pasteConfirm->setTitle(m_pasteLineCount > 1 ? trn("Paste {n} line?", "Paste {n} lines?", m_pasteLineCount)
-                                                  : std::string(tr("Paste this line and press Enter?")));
-    m_pasteConfirm->setText(m_pastePreview);
-    m_pasteConfirm->show();
 }
 
 void TerminalWindow::quitApplication()

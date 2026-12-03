@@ -10,9 +10,8 @@ include(CTest)
 
 find_package(CutefishToolkit REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-uc)
 
-add_subdirectory(qmltermwidget)
+add_subdirectory(lib)
 
 add_executable(${PROJECT_NAME}
     src/findbar.cpp
@@ -22,12 +21,14 @@ add_executable(${PROJECT_NAME}
     src/terminalpage.cpp
     src/terminalsettings.cpp
     src/terminalwindow.cpp
+    src/terminalwindowdialogs.cpp
     src/windows.cpp
 )
 target_include_directories(${PROJECT_NAME} PRIVATE src)
-target_link_libraries(${PROJECT_NAME} PRIVATE terminal-view)
+target_link_libraries(${PROJECT_NAME} PRIVATE terminal-display)
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY shell-integration DESTINATION ${CMAKE_INSTALL_DATADIR}/cutefish-terminal)
 
 cutefish_add_translations(cutefish-terminal SOURCES src DESKTOP_FILES cutefish-terminal.desktop)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

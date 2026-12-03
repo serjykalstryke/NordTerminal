@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -103,7 +103,7 @@ private:
 
     void applySettings();
     void retranslate();
-    // The menus the status bar shows while the window is active.
+    // The menus the menu bar shows while the window is active.
     void buildMainMenu();
     // Every window of this process, each asking first about running programs.
     void quitApplication();

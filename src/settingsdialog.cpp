@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 
 #include "settingsdialog.h"
 
@@ -9,18 +9,18 @@
 
 #include "base/event_loop.h"
 #include "base/i18n.h"
-#include "ui/combo_box.h"
 #include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/painter.h"
+#include "ui/row_combo_box.h"
 #include "ui/cell_layout.h"
 #include "ui/slider.h"
 #include "ui/switch.h"
 #include "ui/theme.h"
 #include "ui/window.h"
 
-#include "TerminalFont.h"
-#include "TerminalView.h"
+#include "cellfont.h"
+#include "colorschemes.h"
 
 #include "terminalsettings.h"
 #include "terminalwindow.h"
@@ -29,13 +29,14 @@ using namespace cutefish::ui;
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
 
-// Bundled schemes, by file name, and their labels.
-static const std::vector<std::string> kThemeNames = {
-    "Catppuccin-Latte", "Catppuccin-Mocha", "Dracula", "Gruvbox-Dark", "Gruvbox-Light", "Nord", "One-Dark",
-    "One-Light", "Solarized", "SolarizedLight", "TokyoNight", "TokyoNight-Day", "Tomorrow-Night"};
-static const std::vector<std::string> kThemeLabels = {
-    "Catppuccin Latte", "Catppuccin Mocha", "Dracula", "Gruvbox Dark", "Gruvbox Light", "Nord", "One Dark",
-    "One Light", "Solarized Dark", "Solarized Light", "Tokyo Night", "Tokyo Night Day", "Tomorrow Night"};
+static std::vector<std::string> themeLabels()
+{
+    std::vector<std::string> labels;
+    for (const term::ColorScheme& scheme : term::colorSchemes())
+        labels.emplace_back(scheme.label);
+    return labels;
+}
+
 static const std::vector<int> kScrollbackLines = {1000, 10000, 100000, -1};
 
 static constexpr double kDialogWidth = 440;
@@ -82,8 +83,13 @@ protected:
             const SizeF size = control->sizeHint();
             const auto fixed = m_widths.find(control);
             const double controlWidth = fixed != m_widths.end() ? fixed->second : size.width;
+            // A choice reaches past the edge so its chevron ends where a switch does.
+            const auto* box = dynamic_cast<const RowComboBox*>(control);
+            const double overhang = box ? box->trailingOverhang() : 0;
+            x += overhang;
             x -= controlWidth;
             control->setGeometry({x, (kRowHeight - size.height) / 2, controlWidth, size.height});
+            x -= overhang;
             x -= Theme::current().largeSpacing;
         }
     }
@@ -176,7 +182,7 @@ public:
     {
         // Large sizes stop at the inner margin rather than at the border.
         m_sampleClip->setClipsChildren(true);
-        m_sample->setName("sample");
+        m_sample->setName("settings:sample");
         m_sample->setElide(Label::Elide::None);
         // Unwrapped labels keep one line; the sample has two.
         m_sample->setWrap(true);
@@ -185,14 +191,14 @@ public:
     void update()
     {
         const TerminalSettings& settings = m_window->settings();
-        const Konsole::ColorSchemeInfo info = Konsole::TerminalView::colorSchemeInfo(settings.colorScheme());
+        const term::ColorScheme& scheme = term::colorScheme(settings.colorScheme());
         m_background = m_window->terminalBackground();
-        const Color text = info.valid ? info.foreground : Theme::current().text;
-        const Color green = info.valid ? info.colors[2] : Theme::current().text;
-        const Color blue = info.valid ? info.colors[4] : Theme::current().text;
+        const Color text = Color::rgb(scheme.foreground);
+        const Color green = Color::rgb(scheme.colors[2]);
+        const Color blue = Color::rgb(scheme.colors[4]);
         m_swatches.clear();
-        if (info.valid)
-            m_swatches.assign(info.colors.begin(), info.colors.begin() + 8);
+        for (size_t i = 0; i < 8; ++i)
+            m_swatches.push_back(Color::rgb(scheme.colors[i]));
 
         m_sample->setFontFamily(settings.fontName());
         // A point size on a 96 dpi screen.
@@ -269,17 +275,17 @@ public:
         : m_window(window)
         , preview(addChild<Preview>(window))
     {
-        setName("settingsContent");
+        setName("settings:content");
         TerminalSettings& settings = window->settings();
 
         Card* appearance = addCard();
-        theme = appearance->addRow(tr("Theme"))->addControl<ComboBox>(kThemeLabels);
-        setWidth(theme, 200);
-        theme->onActivated = [&settings](int index) { settings.setColorScheme(kThemeNames[size_t(index)]); };
+        theme = appearance->addRow(tr("Theme"))->addControl<RowComboBox>(themeLabels());
+        theme->onActivated = [&settings](int index) {
+            settings.setColorScheme(std::string(term::colorSchemes()[size_t(index)].name));
+        };
 
         SettingRow* fontRow = appearance->addRow(tr("Font"));
-        font = fontRow->addControl<ComboBox>();
-        setWidth(font, 200);
+        font = fontRow->addControl<RowComboBox>();
         font->onActivated = [this, &settings](int index) {
             if (index >= 0 && index < int(m_families.size()))
                 settings.setFontName(m_families[size_t(index)]);
@@ -310,15 +316,13 @@ public:
 
         Card* behaviour = addCard();
         // In the order of the cursorShape values.
-        cursorShape = behaviour->addRow(tr("Cursor Shape"))->addControl<ComboBox>(std::vector<std::string>{
+        cursorShape = behaviour->addRow(tr("Cursor Shape"))->addControl<RowComboBox>(std::vector<std::string>{
             // TRANSLATORS: the shapes of the text cursor.
             tr("Block"), tr("Underline"), tr("I-Beam")});
-        setWidth(cursorShape, 160);
         cursorShape->onActivated = [&settings](int index) { settings.setCursorShape(index); };
 
-        scrollback = behaviour->addRow(tr("Scrollback"))->addControl<ComboBox>(std::vector<std::string>{
+        scrollback = behaviour->addRow(tr("Scrollback"))->addControl<RowComboBox>(std::vector<std::string>{
             tr("1,000 lines"), tr("10,000 lines"), tr("100,000 lines"), tr("Unlimited")});
-        setWidth(scrollback, 160);
         scrollback->onActivated = [&settings](int index) { settings.setScrollbackLines(kScrollbackLines[size_t(index)]); };
 
         visualBell = behaviour->addRow(tr("Flash on Bell"))->addControl<Switch>();
@@ -333,13 +337,16 @@ public:
         const TerminalSettings& settings = m_window->settings();
         preview->update();
 
-        const auto scheme = std::find(kThemeNames.begin(), kThemeNames.end(), m_window->colorScheme());
-        theme->setCurrentIndex(std::max(0, int(scheme - kThemeNames.begin()) % int(kThemeNames.size())));
+        const std::span<const term::ColorScheme> schemes = term::colorSchemes();
+        const std::string_view current = term::colorScheme(m_window->colorScheme()).name;
+        const auto scheme = std::find_if(schemes.begin(), schemes.end(),
+                                         [current](const term::ColorScheme& entry) { return entry.name == current; });
+        theme->setCurrentIndex(int(scheme - schemes.begin()));
 
         // Built on first use: checking every family for fixed pitch loads the
         // fonts, and only this dialog needs the list.
         if (m_families.empty()) {
-            m_families = Konsole::TerminalFont::fixedPitchFamilies();
+            m_families = term::CellFont::fixedPitchFamilies();
             font->setItems(m_families);
         }
         const auto family = std::find(m_families.begin(), m_families.end(), settings.fontName());
@@ -371,16 +378,16 @@ public:
     }
 
     Preview* preview;
-    ComboBox* theme;
-    ComboBox* font;
+    RowComboBox* theme;
+    RowComboBox* font;
     Slider* fontSize;
     ValueLabel* fontSizeValue;
     Switch* blinking;
     Slider* opacity;
     ValueLabel* opacityValue;
     Switch* blur;
-    ComboBox* cursorShape;
-    ComboBox* scrollback;
+    RowComboBox* cursorShape;
+    RowComboBox* scrollback;
     Switch* visualBell;
     Switch* confirmPaste;
 
@@ -407,11 +414,6 @@ private:
         Card* card = addChild<Card>();
         m_cards.push_back(card);
         return card;
-    }
-
-    void setWidth(ComboBox* box, double width)
-    {
-        static_cast<SettingRow*>(box->parent())->setControlWidth(box, width);
     }
 
     // A value shown beside its slider, in a fixed width so the slider does not shift.
