@@ -98,7 +98,6 @@ public:
 
 private:
     class Content;
-    class HeaderContent;
     class Overlay;
 
     void applySettings();
@@ -127,8 +126,6 @@ private:
     // The window shows it until the window goes, so it outlives the window.
     std::unique_ptr<nord::ui::Menu> m_mainMenu;
     std::unique_ptr<nord::ui::Window> m_window;
-    nord::ui::WindowHeader* m_header = nullptr;
-    HeaderContent* m_headerContent = nullptr;
     Content* m_content = nullptr;
     Overlay* m_overlay = nullptr;
 

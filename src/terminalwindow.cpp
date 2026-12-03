@@ -23,7 +23,11 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 #include "ui/window.h"
-#include "ui/window_header.h"
+#include "ui/button.h"
+#include "ui/sidebar.h"
+#include "ui/split_view.h"
+#include "ui/scroll_view.h"
+#include "ui/window_controls.h"
 #include "ui/window_tab_bar.h"
 
 #include "colorschemes.h"
@@ -42,69 +46,247 @@ using nord::i18n::tr;
 using nord::i18n::trn;
 namespace strings = nord::base::strings;
 
-static constexpr double kHeaderHeight = 32;
-static constexpr double kWindowControlSize = 16;
-// The persistent tab bar's row under the header: its
-// track as far under the window controls as they are from the top.
-static constexpr double kTabBarHeight = 34;
-static constexpr double kTrackBottom = 4;
-// What a tab dragged between windows of this process carries.
-static constexpr const char* kTabMimeType = "application/x-cutefish-terminal-tab";
-// The "+" button at the tab bar's end.
-static constexpr double kNewTabButtonSize = 28;
-// From the track's end and from the window's edge to the button.
-static constexpr double kNewTabStartGap = 2;
-static constexpr double kNewTabEndMargin = 10;
+// Session transport stays compatible with the existing implementation.
+static constexpr const char* kTabMimeType =
+    "application/x-cutefish-terminal-tab";
 
-// The header, the persistent tab bar's row under it, and the
-// tabs' pages, the current one shown under both.
-class TerminalWindow::Content : public View
+static constexpr double kSidebarWidth = 220;
+static constexpr double kControlInset = 50;
+static constexpr double kLegacyTabHeight = 34;
+
+// Geometry only: the terminal pages share the entire content pane.
+class TerminalPageStack final : public View
+{
+protected:
+    void layout() override
+    {
+        for (const auto& page : children())
+            page->setGeometry(localRect());
+    }
+};
+
+class TerminalWindow::Content : public SplitView
 {
 public:
     explicit Content(TerminalWindow* owner)
         : m_owner(owner)
     {
         setName("window:content");
-        pages = addChild<View>();
-        pages->setName("window:pages");
-        tabBar = addChild<WindowTabBar>();
+        setLeadingWidth(kSidebarWidth);
+
+        sidebar = leadingPane()->addChild<Sidebar>();
+        sidebar->setName("window:sidebar");
+        sidebar->setLayoutHints({
+            .fillWidth = true,
+            .fillHeight = true
+        });
+
+        // Reserve only the sidebar's upper corner for window controls.
+        sidebar->setMargins({12, kControlInset, 12, 12});
+
+        auto* controls =
+            topLeadingControls()->addChild<WindowControls>();
+        controls->setName("window:controls");
+
+        auto* dragRegion =
+            topLeadingControls()->addChild<WindowDragRegion>();
+        dragRegion->setName("window:drag");
+        dragRegion->setToolTip(tr("Move Window"));
+        dragRegion->setLayoutHints({
+            .preferredWidth = 24,
+            .preferredHeight = 26
+        });
+
+        title = sidebar->addChild<Label>();
+        title->setName("header:title");
+        title->setElide(Label::Elide::Right);
+        title->setLayoutHints({.fillWidth = true});
+
+        newTab = sidebar->addChild<Button>(tr("New Session"));
+        newTab->setName("tabs:new");
+        newTab->setLayoutHints({.fillWidth = true});
+
+        // Temporary compatibility surface for existing drag and rename
+        // behavior. It is confined to the sidebar during the migration.
+        tabBar = sidebar->addChild<WindowTabBar>();
         tabBar->setName("tabs:bar");
         tabBar->setTabWidthRange(140, 0);
-        const double spacing = Theme::current().smallSpacing;
-        tabBar->setTrackInsets({spacing, 0, kNewTabStartGap + kNewTabButtonSize + kNewTabEndMargin, kTrackBottom});
+        tabBar->setTrackInsets({0, 0, 0, 4});
         tabBar->setPressedFeedback(true);
-        tabBar->setVisible(true);
-        newTab = addChild<HeaderButton>("add", kNewTabButtonSize);
-        newTab->setName("tabs:new");
-        newTab->setPlateAlphas({0.05, 0.10}, {0.05, 0.10});
-        newTab->setVisible(true);
-        header = addChild<WindowHeader>(kHeaderHeight);
-        header->setButtonMargin(0);
-        header->setButtonsCentered(true);
-        header->setButtonSize(kWindowControlSize);
+        tabBar->setLayoutHints({
+            .fillWidth = true,
+            .preferredHeight = kLegacyTabHeight
+        });
+
+        auto* scroll = sidebar->addChild<ScrollView>();
+        scroll->setName("sidebar:scroll");
+        scroll->setLayoutHints({
+            .fillWidth = true,
+            .fillHeight = true
+        });
+        scroll->setRevealFocusedChild(true);
+
+        auto* body = scroll->setContent<Column>();
+        body->setSpacing(5);
+
+        sessionList = body->addChild<Column>();
+        sessionList->setName("sessions:list");
+        sessionList->setSpacing(4);
+        sessionList->setLayoutHints({.fillWidth = true});
+
+        const auto addAction = [body](
+            const std::string& name,
+            const std::string& text,
+            std::function<void()> action
+        ) {
+            auto* button = body->addChild<Button>(text);
+            button->setName(name);
+            button->setLayoutHints({.fillWidth = true});
+            button->onClicked = std::move(action);
+            return button;
+        };
+
+        copy = addAction("actions:copy", tr("Copy"), [this] {
+            if (auto* page = m_owner->currentPage()) {
+                page->focusTerminal();
+                page->terminal()->copyClipboard();
+            }
+        });
+
+        paste = addAction("actions:paste", tr("Paste"), [this] {
+            if (auto* page = m_owner->currentPage()) {
+                page->focusTerminal();
+                page->terminal()->pasteClipboard();
+            }
+        });
+
+        selectAll = addAction(
+            "actions:select-all", tr("Select All"), [this] {
+                if (auto* page = m_owner->currentPage()) {
+                    page->focusTerminal();
+                    page->terminal()->selectAll();
+                }
+            });
+
+        find = addAction("actions:find", tr("Find"), [this] {
+            if (auto* page = m_owner->currentPage())
+                page->openFind();
+        });
+
+        sessionActions = addAction(
+            "actions:tab", tr("Session Actions"), [this] {
+                if (!m_owner->currentPage())
+                    return;
+
+                m_owner->openTabMenu(
+                    m_owner->m_currentIndex,
+                    sessionActions->mapToWindow({
+                        0, sessionActions->geometry().height
+                    }));
+            });
+
+        settings = sidebar->addChild<Button>(tr("Settings"));
+        settings->setName("actions:settings");
+        settings->setLayoutHints({.fillWidth = true});
+        settings->onClicked = [this] {
+            m_owner->showSettings();
+        };
+
+        pages = contentPane()->addChild<TerminalPageStack>();
+        pages->setName("window:pages");
+        pages->setLayoutHints({
+            .fillWidth = true,
+            .fillHeight = true
+        });
+
+        retranslateControls();
     }
 
-    WindowHeader* header;
+    Sidebar* sidebar;
+    Label* title;
+    Button* newTab;
     WindowTabBar* tabBar;
-    HeaderButton* newTab;
+    Column* sessionList;
     View* pages;
 
-    double barsHeight() const { return kHeaderHeight + kTabBarHeight; }
+    Button* copy;
+    Button* paste;
+    Button* selectAll;
+    Button* find;
+    Button* sessionActions;
+    Button* settings;
+
+    void retranslateControls()
+    {
+        newTab->setText(tr("New Session"));
+        newTab->setToolTip(tr("New Session") +
+                          std::string(" (Ctrl+Shift+T)"));
+
+        copy->setText(tr("Copy"));
+        paste->setText(tr("Paste"));
+        selectAll->setText(tr("Select All"));
+        find->setText(tr("Find"));
+        sessionActions->setText(tr("Session Actions"));
+        settings->setText(tr("Settings"));
+    }
+
+    void refreshSessions()
+    {
+        std::vector<std::string> titles;
+
+        for (auto* page : m_owner->m_pages) {
+            auto text = page->title();
+            titles.push_back(text.empty()
+                ? std::string(tr("Shell"))
+                : std::move(text));
+        }
+
+        // Rebuild only when the actual session list changes.
+        // Selection changes alone never destroy navigation controls.
+        if (titles != m_sessionTitles) {
+            m_sessionRows.clear();
+
+            while (!sessionList->children().empty()) {
+                std::shared_ptr<View> retired(
+                    sessionList->takeChild(
+                        sessionList->children().back().get()));
+
+                nord::base::EventLoop::current()->post(
+                    [retired] {});
+            }
+
+            m_sessionTitles = titles;
+
+            for (size_t index = 0; index < titles.size(); ++index) {
+                auto* item =
+                    sessionList->addChild<NavigationItem>(
+                        titles[index]);
+
+                item->setName(
+                    "sessions:item:" + std::to_string(index));
+
+                item->setToolTip(titles[index]);
+
+                item->onActivated = [this, index] {
+                    m_owner->selectTab(int(index));
+                };
+
+                m_sessionRows.push_back(item);
+            }
+
+            sessionList->requestLayout();
+        }
+
+        for (size_t index = 0; index < m_sessionRows.size(); ++index) {
+            m_sessionRows[index]->setSelected(
+                int(index) == m_owner->m_currentIndex);
+        }
+    }
 
 protected:
     void layout() override
     {
-        const double width = geometry().width;
-        const double height = geometry().height;
-        header->setGeometry({0, 0, width, kHeaderHeight});
-        tabBar->setGeometry({0, kHeaderHeight, width, kTabBarHeight});
-        newTab->setGeometry({width - kNewTabEndMargin - kNewTabButtonSize,
-                             kHeaderHeight + rounding::centeredStart(kTabBarHeight - kTrackBottom, kNewTabButtonSize),
-                             kNewTabButtonSize, kNewTabButtonSize});
-        const double top = barsHeight();
-        pages->setGeometry({0, top, width, std::max(0.0, height - top)});
-        for (const auto& page : pages->children())
-            page->setGeometry(pages->localRect());
+        SplitView::layout();
         m_owner->updateBackground();
     }
 
@@ -123,8 +305,10 @@ protected:
 
     uint32_t dragUpdate(const DragEvent& event) override
     {
-        const bool over = event.position.y < barsHeight();
-        const double x = event.position.x - tabBar->geometry().x;
+        const PointF local =
+            tabBar->mapFromWindow(mapToWindow(event.position));
+        const bool over = tabBar->localRect().contains(local);
+        const double x = local.x;
         if (over && !m_owner->m_incoming) {
             TerminalWindow* source = sourceOf(*event.offer);
             TerminalPage* page = source ? source->currentPage() : nullptr;
@@ -172,41 +356,9 @@ private:
         return static_cast<TerminalWindow*>(const_cast<void*>(source->context));
     }
 
+    std::vector<std::string> m_sessionTitles;
+    std::vector<NavigationItem*> m_sessionRows;
     TerminalWindow* m_owner;
-};
-
-// The title, centred on the window.
-class TerminalWindow::HeaderContent : public View
-{
-public:
-    HeaderContent()
-        : title(addChild<Label>())
-    {
-        setName("header:content");
-        title->setName("header:title");
-        title->setFontSize(12);
-        title->setWeight(500);
-        title->setElide(Label::Elide::Middle);
-    }
-
-    Label* title;
-
-protected:
-    void layout() override
-    {
-        const double width = geometry().width;
-        const double height = geometry().height;
-        const Window* window = this->window();
-        const double windowWidth = window ? window->size().width : width;
-
-        // The window buttons' width, mirrored on both sides so the title is
-        // centred on the window rather than on this item.
-        const double reservedWidth = geometry().x;
-        const SizeF titleSize = title->sizeHint();
-        const double titleWidth = std::max(0.0, std::min(titleSize.width, windowWidth - reservedWidth * 2));
-        title->setGeometry({(windowWidth - titleWidth) / 2 - geometry().x,
-                            rounding::centeredStart(height, titleSize.height), titleWidth, titleSize.height});
-    }
 };
 
 // Over the content: the zoom indicator and the visual bell.
@@ -270,12 +422,15 @@ protected:
         const SizeF labelSize = m_zoomLabel->sizeHint();
         const double width = labelSize.width + theme.largeSpacing * 2;
         const double height = 36;
-        // Centred on the window's content, below the header and the tabs; the
-        // bell covers them too.
-        const double top = m_owner->m_content->barsHeight();
-        const double contentHeight = std::max(0.0, geometry().height - top);
-        m_zoomRect = {rounding::centeredStart(geometry().width, width),
-                      top + rounding::centeredStart(contentHeight, height), width, height};
+        const RectF canvas =
+            m_owner->m_content->contentPane()->geometry();
+
+        m_zoomRect = {
+            canvas.x + rounding::centeredStart(canvas.width, width),
+            canvas.y + rounding::centeredStart(canvas.height, height),
+            width, height
+        };
+
         m_zoomLabel->setGeometry({m_zoomRect.x + rounding::centeredStart(width, labelSize.width),
                                   m_zoomRect.y + rounding::centeredStart(height, labelSize.height), labelSize.width,
                                   labelSize.height});
@@ -292,7 +447,9 @@ protected:
             painter.restore();
         }
         if (m_bellOpacity > 0)
-            painter.fillRect(localRect(), m_owner->chromeForeground().withAlpha(m_bellOpacity));
+            painter.fillRect(
+                m_owner->m_content->contentPane()->geometry(),
+                m_owner->chromeForeground().withAlpha(m_bellOpacity));
     }
 
 private:
@@ -337,8 +494,6 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
 
     auto content = std::make_unique<Content>(this);
     m_content = content.get();
-    m_header = m_content->header;
-    m_headerContent = m_header->setContent<HeaderContent>();
     m_window->setContentView(std::move(content));
     m_overlay = m_window->overlay()->addChild<Overlay>(this);
 
@@ -434,12 +589,11 @@ void TerminalWindow::applySettings()
     m_chromeDark = (0.2126 * m_terminalBackground.r + 0.7152 * m_terminalBackground.g
                     + 0.0722 * m_terminalBackground.b) / 255.0 < 0.5;
 
-    m_window->setHeaderDarkMode(m_chromeDark);
+    m_window->setHeaderDarkMode(std::nullopt);
     updateBackground();
 
-    m_headerContent->title->setFontFamily(m_settings.fontName());
-    m_content->tabBar->setDarkMode(m_chromeDark);
-    m_content->tabBar->setTextColor(m_chromeForeground);
+    m_content->tabBar->setDarkMode(std::nullopt);
+    m_content->tabBar->setTextColor(std::nullopt);
     for (TerminalPage* page : m_pages)
         page->applySettings();
     updateTitle();
@@ -452,6 +606,7 @@ void TerminalWindow::retranslate()
     if (m_tabMenu)
         m_tabMenu->close();
     m_tabMenu.reset();
+    m_content->retranslateControls();
     buildMainMenu();
     for (TerminalPage* page : m_pages)
         page->retranslate();
@@ -484,6 +639,9 @@ void TerminalWindow::updateBackground()
         m_window->setBackgroundBlur({0, 0, size.width, size.height}, Theme::current().windowRadius);
     else
         m_window->setBackgroundBlur({}, 0);
+
+    if (m_overlay)
+        m_overlay->requestLayout();
 }
 
 void TerminalWindow::updateTitle()
@@ -491,8 +649,7 @@ void TerminalWindow::updateTitle()
     TerminalPage* page = currentPage();
     const std::string title = page ? page->title() : std::string();
     m_window->setTitle(title);
-    m_headerContent->title->setText(title);
-    m_headerContent->title->setColor(m_window->isActive() ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
+    m_content->title->setText(title);
 
     // The tab strip remains available regardless of tab count.
     WindowTabBar* tabBar = m_content->tabBar;
@@ -503,7 +660,7 @@ void TerminalWindow::updateTitle()
     }
     if (m_currentIndex >= 0 && tabBar->currentIndex() != m_currentIndex)
         tabBar->setCurrentIndex(m_currentIndex);
-    m_headerContent->requestLayout();
+    m_content->refreshSessions();
 }
 
 TerminalPage* TerminalWindow::currentPage() const
@@ -567,6 +724,7 @@ void TerminalWindow::insertTab(std::unique_ptr<TerminalPage> page, int index)
     TerminalPage* raw = page.get();
     index = std::clamp(index, 0, tabCount());
     m_content->pages->addChild(std::move(page));
+    m_content->pages->requestLayout();
     m_pages.insert(m_pages.begin() + index, raw);
     m_content->tabBar->insertTab(index, raw->title());
     attach(raw);
@@ -623,7 +781,7 @@ void TerminalWindow::detachTab(int index, PointF position)
     source.data = [](const std::string&) { return std::string(); };
     source.actions = MoveAction;
     source.attachedWindow = &detached->window();
-    source.attachedOffset = {std::min(position.x, detached->window().size().width - 1), kHeaderHeight / 2};
+    source.attachedOffset = {std::min(position.x, detached->window().size().width - 1), 25.0};
     source.context = detached;
 
     std::weak_ptr<bool> alive = m_alive;

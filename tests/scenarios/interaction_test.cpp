@@ -145,7 +145,21 @@ TEST(InteractionTest, FocusReportsFollowTheWindowsKeyboard)
     ASSERT_TRUE(waitFor([&] { return shownTab(driver)->session().terminal().mode(GHOSTTY_MODE_FOCUS_EVENT); }));
     // The window draws a frame for each change, as on screen.
     driver.window().grab();
+
+    // Synchronize with the asynchronous PTY recorder before capturing
+    // the baseline. The initial focus notification may still be in
+    // transit when the first frame finishes.
+    driver.typeText("x");
+    ASSERT_TRUE(waitFor([&] {
+        return contents(path).ends_with("x");
+    })) << contents(path);
+
     const std::string before = contents(path);
+
+    // Depending on when focus reporting was enabled, the recorder
+    // may also have received the initial focus-in notification.
+    ASSERT_TRUE(before == "x" || before == "\033[Ix")
+        << before;
     driver.setKeyboardFocus(false);
     driver.window().grab();
     EXPECT_TRUE(waitFor([&] { return contents(path) == before + "\033[O"; })) << contents(path);

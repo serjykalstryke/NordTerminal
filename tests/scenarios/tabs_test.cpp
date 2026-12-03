@@ -46,6 +46,50 @@ TEST(TabsTest, SingleTabKeepsTabStripVisible)
     EXPECT_TRUE(driver.shows("tabs:new"));
 }
 
+TEST(TabsTest, NativeSidebarSelectsSessions)
+{
+    Scenario scenario;
+    ui::TestDriver& driver = scenario.open(scenario.shell());
+
+    ASSERT_TRUE(driver.shows("window:sidebar"));
+    ASSERT_TRUE(driver.shows("window:controls"));
+    ASSERT_TRUE(driver.shows("sessions:item:0"));
+    ASSERT_TRUE(driver.shows("actions:settings"));
+
+    const auto sidebar = driver.frame("window:sidebar");
+    const auto canvas = driver.frame("window:pages");
+
+    EXPECT_DOUBLE_EQ(canvas.y, sidebar.y);
+    EXPECT_DOUBLE_EQ(canvas.height, sidebar.height);
+    EXPECT_GE(canvas.x, sidebar.x + sidebar.width);
+    EXPECT_GT(canvas.width, 0);
+
+    TerminalPage* first = shownTab(driver);
+    ASSERT_NE(first, nullptr);
+
+    ASSERT_TRUE(driver.click("tabs:new"));
+    ASSERT_EQ(tabs(driver).size(), 2u);
+    ASSERT_TRUE(driver.shows("sessions:item:1"));
+
+    TerminalPage* second = shownTab(driver);
+    ASSERT_NE(second, nullptr);
+    ASSERT_NE(second, first);
+
+    ASSERT_TRUE(driver.click("sessions:item:0"));
+    EXPECT_EQ(shownTab(driver), first);
+
+    ASSERT_TRUE(driver.click("sessions:item:1"));
+    EXPECT_EQ(shownTab(driver), second);
+
+    run(driver, "exit 0");
+    ASSERT_TRUE(waitFor([&] {
+        return tabs(driver).size() == 1;
+    }));
+
+    EXPECT_FALSE(driver.shows("sessions:item:1"));
+    EXPECT_EQ(shownTab(driver), first);
+}
+
 TEST(TabsTest, ManyTabsOpenAndClose)
 {
     Scenario scenario;
