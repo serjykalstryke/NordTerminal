@@ -1,3 +1,4 @@
+#include "ui/paper_surface.h"
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: MIT
 
@@ -114,6 +115,84 @@ TEST(TabsTest, SidebarCloseButtonClosesSession)
 
     ASSERT_EQ(tabs(driver).size(), 1u);
     EXPECT_EQ(shownTab(driver), first);
+}
+
+TEST(TabsTest, TerminalCanvasUsesSharedPaperSurface)
+{
+    Scenario scenario;
+    ui::TestDriver& driver = scenario.open(scenario.shell());
+
+    driver.layout();
+
+    auto* paper = driver.find<ui::PaperSurface>(
+        "terminal:paper");
+
+    ASSERT_NE(paper, nullptr);
+    ASSERT_TRUE(driver.shows("terminal:paper"));
+
+    const auto canvas = driver.frame("window:pages");
+    const auto bounds = driver.frame("terminal:paper");
+
+    EXPECT_DOUBLE_EQ(bounds.x, canvas.x);
+    EXPECT_DOUBLE_EQ(bounds.y, canvas.y);
+    EXPECT_DOUBLE_EQ(bounds.width, canvas.width);
+    EXPECT_DOUBLE_EQ(bounds.height, canvas.height);
+
+    const auto style = paper->paperStyle();
+
+    ASSERT_TRUE(style.color.has_value());
+    EXPECT_GT(style.texture, 0.);
+    EXPECT_FALSE(style.shadow);
+    EXPECT_FALSE(style.edge);
+    EXPECT_DOUBLE_EQ(style.thickness, 0.);
+
+    // Compare the actual rendered canvas with and
+    // without the shared Toolkit's paper grain.
+    const auto textured = driver.window().grab();
+
+    auto flat = style;
+    flat.texture = 0.;
+    paper->setPaperStyle(flat);
+
+    const auto smooth = driver.window().grab();
+
+    paper->setPaperStyle(style);
+
+    ASSERT_GT(bounds.width, 110.);
+    ASSERT_GT(bounds.height, 80.);
+
+    const double scale =
+        double(textured.width()) /
+        driver.window().size().width;
+
+    // Sample the lower interior of the terminal,
+    // away from the shell prompt and scrollbar.
+    const int left = int((bounds.x + 10.) * scale);
+    const int right = int((bounds.x + 100.) * scale);
+
+    const int top = int((bounds.bottom() - 70.) * scale);
+    const int bottom = int((bounds.bottom() - 12.) * scale);
+
+    int differences = 0;
+
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (textured.pixel(x, y) != smooth.pixel(x, y))
+                ++differences;
+        }
+    }
+
+    EXPECT_GT(differences, 100);
+
+    // Session changes must retain the same paper
+    // surface rather than recreating its texture.
+    ASSERT_TRUE(clickSidebarAction(driver, "tabs:new"));
+
+    EXPECT_EQ(
+        driver.find<ui::PaperSurface>("terminal:paper"),
+        paper);
+
+    EXPECT_EQ(tabs(driver).size(), 2u);
 }
 
 TEST(TabsTest, ManyTabsOpenAndClose)

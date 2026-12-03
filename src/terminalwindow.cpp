@@ -25,6 +25,7 @@
 #include "ui/window.h"
 #include "ui/button.h"
 #include "ui/sidebar.h"
+#include "ui/paper_surface.h"
 #include "ui/split_view.h"
 #include "ui/scroll_view.h"
 #include "ui/window_controls.h"
@@ -53,15 +54,50 @@ static constexpr const char* kTabMimeType =
 static constexpr double kSidebarWidth = 220;
 static constexpr double kControlInset = 50;
 
-// Geometry only: the terminal pages share the entire content pane.
+// Shared Paper material beneath the full-height terminal workspace.
 class TerminalPageStack final : public View
 {
+public:
+    TerminalPageStack()
+    {
+        setClipsChildren(true);
+
+        PaperStyle style;
+        style.stock = PaperStock::Manuscript;
+        style.texture = 0.65;
+        style.cornerRadius = 0.;
+        style.thickness = 0.;
+        style.shadow = false;
+        style.edge = false;
+
+        m_paper = addChild<PaperSurface>(style);
+        m_paper->setName("terminal:paper");
+    }
+
+    void setPaperAppearance(Color color, double opacity)
+    {
+        auto style = m_paper->paperStyle();
+
+        if (!style.color || *style.color != color) {
+            style.color = color;
+            m_paper->setPaperStyle(style);
+        }
+
+        // PaperSurface renders an opaque stock color.
+        // Apply transparency to the surface itself,
+        // never to the terminal pages or their text.
+        m_paper->setOpacity(opacity);
+    }
+
 protected:
     void layout() override
     {
         for (const auto& page : children())
             page->setGeometry(localRect());
     }
+
+private:
+    PaperSurface* m_paper = nullptr;
 };
 
 class SessionNavigationItem final : public NavigationItem
@@ -285,7 +321,7 @@ public:
     Label* title;
     Button* newTab;
     Column* sessionList;
-    View* pages;
+    TerminalPageStack* pages;
 
     Button* copy;
     Button* paste;
@@ -613,7 +649,7 @@ public:
         requestPaint();
     }
 
-    // The whole window, title bar included, briefly lightens, or darkens on a light scheme.
+    // The terminal workspace briefly lightens, or darkens on a light scheme.
     void flash()
     {
         if (!window())
@@ -827,7 +863,12 @@ void TerminalWindow::retranslate()
 
 void TerminalWindow::updateBackground()
 {
-    m_window->setBackgroundColor(m_terminalBackground.withAlpha(m_settings.opacity()));
+    m_window->setBackgroundColor(
+        m_terminalBackground.withAlpha(0.));
+
+    m_content->pages->setPaperAppearance(
+        m_terminalBackground,
+        m_settings.opacity());
     const SizeF size = m_window->size();
     if (m_settings.blur())
         m_window->setBackgroundBlur({0, 0, size.width, size.height}, Theme::current().windowRadius);
