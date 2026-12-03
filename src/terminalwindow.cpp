@@ -28,7 +28,7 @@
 #include "ui/split_view.h"
 #include "ui/scroll_view.h"
 #include "ui/window_controls.h"
-#include "ui/window_tab_bar.h"
+#include "ui/text_field.h"
 
 #include "colorschemes.h"
 #include "session.h"
@@ -52,7 +52,6 @@ static constexpr const char* kTabMimeType =
 
 static constexpr double kSidebarWidth = 220;
 static constexpr double kControlInset = 50;
-static constexpr double kLegacyTabHeight = 34;
 
 // Geometry only: the terminal pages share the entire content pane.
 class TerminalPageStack final : public View
@@ -63,6 +62,93 @@ protected:
         for (const auto& page : children())
             page->setGeometry(localRect());
     }
+};
+
+class SessionNavigationItem final : public NavigationItem
+{
+public:
+    explicit SessionNavigationItem(const std::string& text)
+        : NavigationItem(text, "utilities-terminal")
+    {}
+
+    std::function<void(PointF)> onContext;
+    std::function<void()> onClose;
+    std::function<void(PointF)> onReorder;
+    std::function<bool(PointF)> onDragOutside;
+
+protected:
+    void pointerPress(const PointerEvent& event) override
+    {
+        m_dragged = false;
+        m_pressed = event.button == MouseButton::Left;
+        m_origin = event.position;
+
+        NavigationItem::pointerPress(event);
+    }
+
+    void pointerMove(const PointerEvent& event) override
+    {
+        if (!m_pressed)
+            return;
+
+        if (!m_dragged &&
+            std::abs(event.position.x - m_origin.x) < 6 &&
+            std::abs(event.position.y - m_origin.y) < 6)
+            return;
+
+        m_dragged = true;
+
+        if (onDragOutside &&
+            onDragOutside(mapToWindow(event.position))) {
+            cancelPress(event);
+            m_pressed = false;
+        }
+    }
+
+    void pointerRelease(const PointerEvent& event) override
+    {
+        const bool reordered = m_pressed && m_dragged;
+        m_pressed = false;
+
+        if (event.button == MouseButton::Right) {
+            if (localRect().contains(event.position) && onContext)
+                onContext(mapToWindow(event.position));
+            return;
+        }
+
+        if (event.button == MouseButton::Middle) {
+            if (localRect().contains(event.position) && onClose)
+                onClose();
+            return;
+        }
+
+        if (reordered) {
+            cancelPress(event);
+            if (onReorder)
+                onReorder(mapToWindow(event.position));
+            return;
+        }
+
+        if (m_dragged) {
+            cancelPress(event);
+            return;
+        }
+
+        NavigationItem::pointerRelease(event);
+    }
+
+private:
+    void cancelPress(const PointerEvent& event)
+    {
+        PointerEvent release = event;
+        release.button = MouseButton::Left;
+        release.position = {-1, -1};
+        NavigationItem::pointerRelease(release);
+    }
+
+    PointF m_origin;
+    bool m_pressed = false;
+    bool m_dragged = false;
 };
 
 class TerminalWindow::Content : public SplitView
@@ -105,18 +191,6 @@ public:
         newTab = sidebar->addChild<Button>(tr("New Session"));
         newTab->setName("tabs:new");
         newTab->setLayoutHints({.fillWidth = true});
-
-        // Temporary compatibility surface for existing drag and rename
-        // behavior. It is confined to the sidebar during the migration.
-        tabBar = sidebar->addChild<WindowTabBar>();
-        tabBar->setName("tabs:bar");
-        tabBar->setTabWidthRange(140, 0);
-        tabBar->setTrackInsets({0, 0, 0, 4});
-        tabBar->setPressedFeedback(true);
-        tabBar->setLayoutHints({
-            .fillWidth = true,
-            .preferredHeight = kLegacyTabHeight
-        });
 
         auto* scroll = sidebar->addChild<ScrollView>();
         scroll->setName("sidebar:scroll");
@@ -210,7 +284,6 @@ public:
     Sidebar* sidebar;
     Label* title;
     Button* newTab;
-    WindowTabBar* tabBar;
     Column* sessionList;
     View* pages;
 
@@ -237,6 +310,45 @@ public:
         settings->setText(tr("Settings"));
     }
 
+    int insertionIndex(PointF position) const
+    {
+        for (size_t i = 0; i < m_sessionRows.size(); ++i) {
+            auto* row = m_sessionRows[i]->parent();
+
+            const double centre = row->mapToWindow({
+                0, row->geometry().height / 2
+            }).y;
+
+            if (position.y < centre)
+                return int(i);
+        }
+
+        return int(m_sessionRows.size());
+    }
+
+    bool overSidebar(PointF position) const
+    {
+        return sidebar->localRect().contains(
+            sidebar->mapFromWindow(position));
+    }
+
+    void startRename(int index)
+    {
+        if (index < 0 || index >= int(m_sessionEditors.size()))
+            return;
+
+        auto* editor = m_sessionEditors[size_t(index)];
+        auto* item = m_sessionRows[size_t(index)];
+
+        editor->setText(
+            m_owner->m_pages[size_t(index)]->title());
+
+        item->setVisible(false);
+        editor->setVisible(true);
+        editor->setFocus(FocusReason::Keyboard);
+        editor->selectAll();
+    }
+
     void refreshSessions()
     {
         std::vector<std::string> titles;
@@ -248,10 +360,13 @@ public:
                 : std::move(text));
         }
 
-        // Rebuild only when the actual session list changes.
-        // Selection changes alone never destroy navigation controls.
-        if (titles != m_sessionTitles) {
+        // Track session identity as well as title. Two shells
+        // may have identical titles and still exchange places.
+        if (titles != m_sessionTitles ||
+            m_sessionPages != m_owner->m_pages) {
+
             m_sessionRows.clear();
+            m_sessionEditors.clear();
 
             while (!sessionList->children().empty()) {
                 std::shared_ptr<View> retired(
@@ -263,22 +378,121 @@ public:
             }
 
             m_sessionTitles = titles;
+            m_sessionPages = m_owner->m_pages;
 
             for (size_t index = 0; index < titles.size(); ++index) {
+                auto* page = m_sessionPages[index];
+
+                auto* row = sessionList->addChild<Row>();
+                row->setSpacing(4);
+                row->setLayoutHints({.fillWidth = true});
+
                 auto* item =
-                    sessionList->addChild<NavigationItem>(
+                    row->addChild<SessionNavigationItem>(
                         titles[index]);
 
                 item->setName(
                     "sessions:item:" + std::to_string(index));
 
+                item->setLayoutHints({.fillWidth = true});
                 item->setToolTip(titles[index]);
 
-                item->onActivated = [this, index] {
-                    m_owner->selectTab(int(index));
+                auto* editor = row->addChild<TextField>();
+                editor->setName(
+                    "sessions:rename:" + std::to_string(index));
+
+                editor->setLayoutHints({.fillWidth = true});
+                editor->setVisible(false);
+
+                auto* close = row->addChild<HeaderButton>(
+                    "close", 26);
+
+                close->setName(
+                    "sessions:close:" + std::to_string(index));
+
+                close->setMovesWindow(false);
+                close->setToolTip(tr("Close Session"));
+
+                item->onActivated = [this, page] {
+                    m_owner->selectTab(
+                        m_owner->indexOfPage(page));
+                };
+
+                auto closeSession = [this, page] {
+                    const int i = m_owner->indexOfPage(page);
+                    if (i >= 0)
+                        m_owner->closeProtection(i);
+                };
+
+                close->onClicked = closeSession;
+                item->onClose = closeSession;
+
+                item->onContext = [this, page](PointF point) {
+                    m_owner->openTabMenu(
+                        m_owner->indexOfPage(page), point);
+                };
+
+                item->onReorder = [this, page](PointF point) {
+                    if (!overSidebar(point))
+                        return;
+
+                    const int from = m_owner->indexOfPage(page);
+                    if (from < 0)
+                        return;
+
+                    int to = insertionIndex(point);
+
+                    if (to > from)
+                        --to;
+
+                    m_owner->moveTab(from, to);
+                };
+
+                item->onDragOutside =
+                    [this, page](PointF point) {
+                        const auto local =
+                            sidebar->mapFromWindow(point);
+
+                        if (m_owner->tabCount() < 2 ||
+                            (local.x >= -12 &&
+                             local.x <= sidebar->geometry().width + 12))
+                            return false;
+
+                        auto* owner = m_owner;
+                        std::weak_ptr<bool> alive = owner->m_alive;
+
+                        nord::base::EventLoop::current()->post(
+                            [owner, alive, page, point] {
+                                if (alive.lock())
+                                    owner->detachTab(
+                                        owner->indexOfPage(page), point);
+                            });
+
+                        return true;
+                    };
+
+                editor->onAccepted =
+                    [this, page, item, editor] {
+                        const std::string title(
+                            strings::trimmed(editor->text()));
+
+                        editor->setVisible(false);
+                        item->setVisible(true);
+
+                        if (m_owner->indexOfPage(page) >= 0)
+                            page->setCustomTitle(title);
+
+                        if (auto* current = m_owner->currentPage())
+                            current->focusTerminal();
+                    };
+
+                editor->onEditingFinished = [item, editor] {
+                    editor->setVisible(false);
+                    item->setVisible(true);
                 };
 
                 m_sessionRows.push_back(item);
+                m_sessionEditors.push_back(editor);
             }
 
             sessionList->requestLayout();
@@ -297,9 +511,7 @@ protected:
         m_owner->updateBackground();
     }
 
-    // Takes a tab dragged out of another window of this process over the
-    // header or the tabs; one from another terminal process cannot bring its
-    // shell along. While it is there the tab bar shows it where it would drop.
+    // Accept live sessions from another window of this process.
     bool canDrop(const DropOffer& offer) const override
     {
         return sourceOf(offer) != nullptr;
@@ -312,45 +524,42 @@ protected:
 
     uint32_t dragUpdate(const DragEvent& event) override
     {
-        const PointF local =
-            tabBar->mapFromWindow(mapToWindow(event.position));
-        const bool over = tabBar->localRect().contains(local);
-        const double x = local.x;
-        if (over && !m_owner->m_incoming) {
-            TerminalWindow* source = sourceOf(*event.offer);
-            TerminalPage* page = source ? source->currentPage() : nullptr;
-            m_owner->m_incoming = true;
-            m_owner->updateTitle();
-            tabBar->beginIncoming(page ? page->title() : std::string(), x);
-        } else if (over) {
-            tabBar->setIncomingX(x);
-        } else if (m_owner->m_incoming) {
-            dragLeave();
-        }
+        const bool over = event.offer &&
+            sourceOf(*event.offer) &&
+            overSidebar(mapToWindow(event.position));
+
+        m_owner->m_incoming = over;
         return over ? MoveAction : NoAction;
     }
 
     void dragLeave() override
     {
-        if (!m_owner->m_incoming)
-            return;
-        tabBar->endIncoming(false);
         m_owner->m_incoming = false;
-        m_owner->updateTitle();
     }
 
     uint32_t drop(const DragEvent& event) override
     {
-        TerminalWindow* source = sourceOf(*event.offer);
-        if (!source || !m_owner->m_incoming) {
+        TerminalWindow* source =
+            event.offer ? sourceOf(*event.offer) : nullptr;
+
+        const PointF position = mapToWindow(event.position);
+
+        if (!source || !overSidebar(position) ||
+            source->tabCount() != 1) {
             dragLeave();
             return NoAction;
         }
-        const int index = tabBar->incomingIndex();
-        tabBar->endIncoming(true);
-        m_owner->m_incoming = false;
-        m_owner->insertTab(source->takePage(), index);
+
+        const int index = insertionIndex(position);
+        dragLeave();
+
+        auto page = source->takePage();
+        if (!page)
+            return NoAction;
+
+        m_owner->insertTab(std::move(page), index);
         m_owner->window().activate();
+
         return MoveAction;
     }
 
@@ -364,7 +573,9 @@ private:
     }
 
     std::vector<std::string> m_sessionTitles;
-    std::vector<NavigationItem*> m_sessionRows;
+    std::vector<SessionNavigationItem*> m_sessionRows;
+    std::vector<TextField*> m_sessionEditors;
+    std::vector<TerminalPage*> m_sessionPages;
     TerminalWindow* m_owner;
 };
 
@@ -505,28 +716,6 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
     m_overlay = m_window->overlay()->addChild<Overlay>(this);
 
     m_content->newTab->onClicked = [this] { openNewTab(); };
-    WindowTabBar* tabBar = m_content->tabBar;
-    tabBar->onCurrentChanged = [this](int index) { selectTab(index); };
-    tabBar->onCloseRequested = [this](int index) { closeProtection(index); };
-    tabBar->onMoveRequested = [this](int from, int to) { moveTab(from, to); };
-    tabBar->onContextMenuRequested = [this](int index, PointF position) { openTabMenu(index, position); };
-    tabBar->onDetachRequested = [this](int index, PointF position) {
-        // Later, not from inside the tab bar's own handler: taking the tab out
-        // changes the tabs it is running over.
-        std::weak_ptr<bool> alive = m_alive;
-        nord::base::EventLoop::current()->post([this, alive, index, position] {
-            if (alive.lock())
-                detachTab(index, position);
-        });
-    };
-    tabBar->onRenameRequested = [this](int index, const std::string& title) {
-        if (index < 0 || index >= tabCount())
-            return;
-        m_pages[size_t(index)]->setCustomTitle(std::string(strings::trimmed(title)));
-        if (TerminalPage* page = currentPage())
-            page->focusTerminal();
-    };
-
     m_window->onCloseRequested = [this] { close(); };
     m_window->onActiveChanged = [this] { updateTitle(); };
     m_window->onStatesChanged = [this] { applySettings(); };
@@ -599,8 +788,6 @@ void TerminalWindow::applySettings()
     m_window->setHeaderDarkMode(std::nullopt);
     updateBackground();
 
-    m_content->tabBar->setDarkMode(std::nullopt);
-    m_content->tabBar->setTextColor(std::nullopt);
     for (TerminalPage* page : m_pages)
         page->applySettings();
     updateTitle();
@@ -659,15 +846,8 @@ void TerminalWindow::updateTitle()
     m_content->title->setText(title);
 
     // The tab strip remains available regardless of tab count.
-    WindowTabBar* tabBar = m_content->tabBar;
-    for (int i = 0; i < tabCount() && i < tabBar->count(); ++i) {
-        const std::string tabTitle = m_pages[size_t(i)]->title();
-        if (tabBar->tabTitle(i) != tabTitle)
-            tabBar->setTabTitle(i, tabTitle);
-    }
-    if (m_currentIndex >= 0 && tabBar->currentIndex() != m_currentIndex)
-        tabBar->setCurrentIndex(m_currentIndex);
     m_content->refreshSessions();
+
 }
 
 TerminalPage* TerminalWindow::currentPage() const
@@ -733,7 +913,6 @@ void TerminalWindow::insertTab(std::unique_ptr<TerminalPage> page, int index)
     m_content->pages->addChild(std::move(page));
     m_content->pages->requestLayout();
     m_pages.insert(m_pages.begin() + index, raw);
-    m_content->tabBar->insertTab(index, raw->title());
     attach(raw);
     m_content->requestLayout();
     showPage(index);
@@ -746,7 +925,6 @@ std::unique_ptr<TerminalPage> TerminalWindow::takeTab(int index)
     TerminalPage* page = m_pages[size_t(index)];
     m_pages.erase(m_pages.begin() + index);
     m_pageConnections.erase(page);
-    m_content->tabBar->removeTab(index);
     std::unique_ptr<View> view = m_content->pages->takeChild(page);
     if (tabCount() > 0)
         showPage(std::min(index, tabCount() - 1));
@@ -769,7 +947,6 @@ std::unique_ptr<TerminalPage> TerminalWindow::takePage()
 void TerminalWindow::detachTab(int index, PointF position)
 {
     if (index < 0 || index >= tabCount() || tabCount() < 2) {
-        m_content->tabBar->cancelDetach();
         return;
     }
 
@@ -809,7 +986,7 @@ void TerminalWindow::detachTab(int index, PointF position)
             detached->window().activate();
     };
 
-    if (!m_content->tabBar->startDrag(std::move(source))) {
+    if (!m_content->startDrag(std::move(source))) {
         m_detaching = false;
         insertTab(detached->takePage(), index);
         m_windows.release(detached);
@@ -827,7 +1004,7 @@ void TerminalWindow::openTabMenu(int index, PointF position)
         m_tabMenu = std::make_unique<Menu>();
     m_tabMenu->clear();
     m_tabMenu->addItem(tr("Rename Tab…"), [this] {
-        m_content->tabBar->startRename(m_tabMenuIndex);
+        m_content->startRename(m_tabMenuIndex);
     });
 
     m_tabMenu->addSeparator();
@@ -971,7 +1148,6 @@ void TerminalWindow::moveTab(int from, int to)
     TerminalPage* page = m_pages[size_t(from)];
     m_pages.erase(m_pages.begin() + from);
     m_pages.insert(m_pages.begin() + to, page);
-    m_content->tabBar->moveTab(from, to);
     showPage(indexOfPage(page));
 }
 

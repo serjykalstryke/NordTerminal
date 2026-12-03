@@ -24,25 +24,25 @@ static bool runsSleep(TerminalPage* page)
     return page->session().foregroundProcessName() == "sleep";
 }
 
-TEST(TabsTest, SingleTabKeepsTabStripVisible)
+TEST(TabsTest, SingleSessionKeepsNavigationVisible)
 {
     Scenario scenario;
     ui::TestDriver& driver = scenario.open(scenario.shell());
 
     ASSERT_EQ(tabs(driver).size(), 1u);
-    EXPECT_TRUE(driver.shows("tabs:bar"));
+    EXPECT_TRUE(driver.shows("sessions:item:0"));
     EXPECT_TRUE(driver.shows("tabs:new"));
 
     ASSERT_TRUE(driver.click("tabs:new"));
     ASSERT_EQ(tabs(driver).size(), 2u);
 
-    EXPECT_TRUE(driver.shows("tabs:bar"));
+    EXPECT_TRUE(driver.shows("sessions:item:0"));
     EXPECT_TRUE(driver.shows("tabs:new"));
 
     run(driver, "exit 0");
     ASSERT_TRUE(waitFor([&] { return tabs(driver).size() == 1; }));
 
-    EXPECT_TRUE(driver.shows("tabs:bar"));
+    EXPECT_TRUE(driver.shows("sessions:item:0"));
     EXPECT_TRUE(driver.shows("tabs:new"));
 }
 
@@ -52,6 +52,11 @@ TEST(TabsTest, NativeSidebarSelectsSessions)
     ui::TestDriver& driver = scenario.open(scenario.shell());
 
     ASSERT_TRUE(driver.shows("window:sidebar"));
+    // TestDriver::find reports missing views as failures.
+    // Inspect the actual layout when asserting absence.
+    EXPECT_EQ(
+        driver.window().layoutDump().find("\"tabs:bar\""),
+        std::string::npos);
     ASSERT_TRUE(driver.shows("window:controls"));
     ASSERT_TRUE(driver.shows("sessions:item:0"));
     ASSERT_TRUE(driver.shows("actions:settings"));
@@ -87,6 +92,27 @@ TEST(TabsTest, NativeSidebarSelectsSessions)
     }));
 
     EXPECT_FALSE(driver.shows("sessions:item:1"));
+    EXPECT_EQ(shownTab(driver), first);
+}
+
+TEST(TabsTest, SidebarCloseButtonClosesSession)
+{
+    Scenario scenario;
+    ui::TestDriver& driver = scenario.open(scenario.shell());
+
+    TerminalPage* first = shownTab(driver);
+    ASSERT_NE(first, nullptr);
+
+    ASSERT_TRUE(clickSidebarAction(driver, "tabs:new"));
+    ASSERT_EQ(tabs(driver).size(), 2u);
+
+    ASSERT_TRUE(waitFor([&] {
+        return !shownTab(driver)->session().hasActiveProcess();
+    }));
+
+    ASSERT_TRUE(clickSidebarAction(driver, "sessions:close:1"));
+
+    ASSERT_EQ(tabs(driver).size(), 1u);
     EXPECT_EQ(shownTab(driver), first);
 }
 
