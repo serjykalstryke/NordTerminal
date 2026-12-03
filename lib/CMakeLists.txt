@@ -21,7 +21,7 @@ target_compile_definitions(terminal-emulator PRIVATE
     SHELL_INTEGRATION_DIR="${CMAKE_INSTALL_FULL_DATADIR}/cutefish-terminal/shell-integration")
 target_link_libraries(terminal-emulator
     PUBLIC
-        Cutefish::ToolkitBase
+        Nord::ToolkitBase
         PkgConfig::GHOSTTY_VT
     PRIVATE
         PkgConfig::PCRE2
@@ -39,7 +39,7 @@ add_library(terminal-display STATIC
 target_link_libraries(terminal-display
     PUBLIC
         terminal-emulator
-        Cutefish::Toolkit
+        Nord::Toolkit
     PRIVATE
         PkgConfig::XKBCOMMON
 )

@@ -9,9 +9,8 @@
 
 #include "base/signal.h"
 
-namespace cutefish::ui {
+namespace nord::ui {
 class DialogWindow;
-class RowComboBox;
 class Slider;
 class Switch;
 class Label;
@@ -36,8 +35,8 @@ private:
     void update();
 
     TerminalWindow* m_window;
-    std::unique_ptr<cutefish::ui::DialogWindow> m_dialog;
+    std::unique_ptr<nord::ui::DialogWindow> m_dialog;
     SettingsContent* m_content = nullptr;
     bool m_shown = false;
-    cutefish::base::Subscription m_settingsChanged;
+    nord::base::Subscription m_settingsChanged;
 };

@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(GNUInstallDirs)
 include(CTest)
 
-find_package(CutefishToolkit REQUIRED)
+find_package(NordToolkit REQUIRED)
 find_package(PkgConfig REQUIRED)
 
 add_subdirectory(lib)
@@ -30,7 +30,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE terminal-display)
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY shell-integration DESTINATION ${CMAKE_INSTALL_DATADIR}/cutefish-terminal)
 
-cutefish_add_translations(cutefish-terminal SOURCES src DESKTOP_FILES cutefish-terminal.desktop)
+nord_add_translations(cutefish-terminal SOURCES src DESKTOP_FILES cutefish-terminal.desktop)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 if(BUILD_TESTING)

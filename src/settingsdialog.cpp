@@ -12,7 +12,7 @@
 #include "ui/dialog_window.h"
 #include "ui/label.h"
 #include "ui/painter.h"
-#include "ui/row_combo_box.h"
+#include "ui/combo_box.h"
 #include "ui/cell_layout.h"
 #include "ui/slider.h"
 #include "ui/switch.h"
@@ -25,9 +25,9 @@
 #include "terminalsettings.h"
 #include "terminalwindow.h"
 
-using namespace cutefish::ui;
-using cutefish::i18n::format;
-using cutefish::i18n::tr;
+using namespace nord::ui;
+using nord::i18n::format;
+using nord::i18n::tr;
 
 static std::vector<std::string> themeLabels()
 {
@@ -83,13 +83,9 @@ protected:
             const SizeF size = control->sizeHint();
             const auto fixed = m_widths.find(control);
             const double controlWidth = fixed != m_widths.end() ? fixed->second : size.width;
-            // A choice reaches past the edge so its chevron ends where a switch does.
-            const auto* box = dynamic_cast<const RowComboBox*>(control);
-            const double overhang = box ? box->trailingOverhang() : 0;
-            x += overhang;
+            // Nord's framed controls align at the row's content edge.
             x -= controlWidth;
             control->setGeometry({x, (kRowHeight - size.height) / 2, controlWidth, size.height});
-            x -= overhang;
             x -= Theme::current().largeSpacing;
         }
     }
@@ -279,13 +275,13 @@ public:
         TerminalSettings& settings = window->settings();
 
         Card* appearance = addCard();
-        theme = appearance->addRow(tr("Theme"))->addControl<RowComboBox>(themeLabels());
+        theme = appearance->addRow(tr("Theme"))->addControl<ComboBox>(themeLabels());
         theme->onActivated = [&settings](int index) {
             settings.setColorScheme(std::string(term::colorSchemes()[size_t(index)].name));
         };
 
         SettingRow* fontRow = appearance->addRow(tr("Font"));
-        font = fontRow->addControl<RowComboBox>();
+        font = fontRow->addControl<ComboBox>();
         font->onActivated = [this, &settings](int index) {
             if (index >= 0 && index < int(m_families.size()))
                 settings.setFontName(m_families[size_t(index)]);
@@ -316,12 +312,12 @@ public:
 
         Card* behaviour = addCard();
         // In the order of the cursorShape values.
-        cursorShape = behaviour->addRow(tr("Cursor Shape"))->addControl<RowComboBox>(std::vector<std::string>{
+        cursorShape = behaviour->addRow(tr("Cursor Shape"))->addControl<ComboBox>(std::vector<std::string>{
             // TRANSLATORS: the shapes of the text cursor.
             tr("Block"), tr("Underline"), tr("I-Beam")});
         cursorShape->onActivated = [&settings](int index) { settings.setCursorShape(index); };
 
-        scrollback = behaviour->addRow(tr("Scrollback"))->addControl<RowComboBox>(std::vector<std::string>{
+        scrollback = behaviour->addRow(tr("Scrollback"))->addControl<ComboBox>(std::vector<std::string>{
             tr("1,000 lines"), tr("10,000 lines"), tr("100,000 lines"), tr("Unlimited")});
         scrollback->onActivated = [&settings](int index) { settings.setScrollbackLines(kScrollbackLines[size_t(index)]); };
 
@@ -378,16 +374,16 @@ public:
     }
 
     Preview* preview;
-    RowComboBox* theme;
-    RowComboBox* font;
+    ComboBox* theme;
+    ComboBox* font;
     Slider* fontSize;
     ValueLabel* fontSizeValue;
     Switch* blinking;
     Slider* opacity;
     ValueLabel* opacityValue;
     Switch* blur;
-    RowComboBox* cursorShape;
-    RowComboBox* scrollback;
+    ComboBox* cursorShape;
+    ComboBox* scrollback;
     Switch* visualBell;
     Switch* confirmPaste;
 
@@ -448,7 +444,7 @@ void SettingsDialog::show()
         m_content = m_dialog->setContent<SettingsContent>(m_window);
         m_dialog->onClosed = [this] {
             m_content = nullptr;
-            cutefish::base::EventLoop::current()->post([this] { m_dialog.reset(); });
+            nord::base::EventLoop::current()->post([this] { m_dialog.reset(); });
         };
     }
     update();

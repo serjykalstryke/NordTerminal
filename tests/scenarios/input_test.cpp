@@ -12,7 +12,7 @@
 
 #include "scenario.h"
 
-using namespace cutefish;
+using namespace nord;
 
 static bool asksForBracketedPaste(ui::TestDriver& driver)
 {

@@ -16,7 +16,7 @@
 #include "terminalwindow.h"
 #include "windows.h"
 
-using namespace cutefish;
+using namespace nord;
 
 static void printHelp(const char* program)
 {

@@ -70,13 +70,13 @@ TEST(ShellIntegrationTest, ZshAndFishFindTheirScriptsThroughTheEnvironment)
 }
 
 // Runs the loop until the condition holds, for at most five seconds.
-static bool waitFor(cutefish::base::EventLoop& loop, const std::function<bool()>& condition)
+static bool waitFor(nord::base::EventLoop& loop, const std::function<bool()>& condition)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (!condition()) {
         if (std::chrono::steady_clock::now() > deadline)
             return false;
-        cutefish::base::Timer tick;
+        nord::base::Timer tick;
         tick.setSingleShot(true);
         tick.onTimeout = [] {};
         tick.start(std::chrono::milliseconds(10));
@@ -121,10 +121,10 @@ protected:
     {
         const std::filesystem::path path = std::filesystem::path(m_home.path()) / name;
         std::filesystem::create_directories(path.parent_path());
-        ASSERT_TRUE(cutefish::base::file::writeAtomically(path.string(), text));
+        ASSERT_TRUE(nord::base::file::writeAtomically(path.string(), text));
     }
 
-    cutefish::base::file::TemporaryDirectory m_home{"/tmp", "shell-integration-home"};
+    nord::base::file::TemporaryDirectory m_home{"/tmp", "shell-integration-home"};
     std::optional<std::string> m_savedHome;
 };
 
@@ -137,7 +137,7 @@ TEST_P(ShellTest, MarksPromptsReportsTheDirectoryAndKeepsTheUsersStartup)
     write(".zshrc", "CFT_RC=loaded\n");
     write(".config/fish/config.fish", "set CFT_RC loaded\n");
 
-    cutefish::base::EventLoop loop;
+    nord::base::EventLoop loop;
     Session session;
     session.setCommand({path});
     session.setInitialWorkingDirectory(m_home.path());

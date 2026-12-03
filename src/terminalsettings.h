@@ -8,7 +8,7 @@
 
 #include "base/signal.h"
 
-namespace cutefish::base {
+namespace nord::base {
 class Settings;
 }
 
@@ -49,12 +49,12 @@ public:
     void setBlur(bool blur);
 
     // After any setting changed.
-    cutefish::base::Signal<> changed;
+    nord::base::Signal<> changed;
 
 private:
     void save(const std::string& key);
 
-    std::unique_ptr<cutefish::base::Settings> m_settings;
+    std::unique_ptr<nord::base::Settings> m_settings;
     int m_fontPointSize = 10;
     std::string m_fontName = "Noto Mono";
     bool m_blinkingCursor = true;

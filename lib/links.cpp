@@ -12,7 +12,7 @@
 
 #include "base/strings.h"
 
-namespace strings = cutefish::base::strings;
+namespace strings = nord::base::strings;
 
 namespace term {
 
