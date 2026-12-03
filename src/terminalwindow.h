@@ -105,6 +105,7 @@ private:
     void retranslate();
     // The menus the menu bar shows while the window is active.
     void buildMainMenu();
+    void registerShortcuts();
     // Every window of this process, each asking first about running programs.
     void quitApplication();
     void updateBackground();

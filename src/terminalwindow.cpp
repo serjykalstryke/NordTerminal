@@ -373,6 +373,7 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
     m_connections.push_back(Application::instance()->languageChanged.connect([this] { retranslate(); }));
     applySettings();
     buildMainMenu();
+    registerShortcuts();
 
     if (options.detachedPage) {
         insertTab(std::move(options.detachedPage), 0);
@@ -836,6 +837,62 @@ void TerminalWindow::quitApplication()
         windows.push_back(window.get());
     for (TerminalWindow* window : windows)
         window->close();
+}
+
+void TerminalWindow::registerShortcuts()
+{
+    const uint32_t ctrl = ControlModifier;
+    const uint32_t ctrlShift = ControlModifier | ShiftModifier;
+
+    m_window->addShortcut(ctrlShift, key::letter('n'),
+        [this] { newWindow(); });
+
+    m_window->addShortcut(ctrlShift, key::letter('t'),
+        [this] { openNewTab(); });
+
+    m_window->addShortcut(ctrlShift, key::letter('w'),
+        [this] { closeCurrentTab(); });
+
+    m_window->addShortcut(ctrlShift, key::letter('q'),
+        [this] { close(); });
+
+    m_window->addShortcut(ctrlShift, key::letter('c'), [this] {
+        if (TerminalPage* page = currentPage())
+            page->terminal()->copyClipboard();
+    });
+
+    m_window->addShortcut(ctrlShift, key::letter('v'), [this] {
+        if (TerminalPage* page = currentPage())
+            page->terminal()->pasteClipboard();
+    });
+
+    m_window->addShortcut(ctrlShift, key::letter('a'), [this] {
+        if (TerminalPage* page = currentPage())
+            page->terminal()->selectAll();
+    });
+
+    m_window->addShortcut(ctrlShift, key::letter('f'), [this] {
+        if (TerminalPage* page = currentPage())
+            page->openFind();
+    });
+
+    m_window->addShortcut(ctrlShift, key::letter('k'), [this] {
+        if (TerminalPage* page = currentPage())
+            page->session().clearScreenAndScrollback();
+    });
+
+    m_window->addShortcut(ctrl, '=', [this] { zoom(1); });
+    m_window->addShortcut(ctrl, '-', [this] { zoom(-1); });
+    m_window->addShortcut(ctrl, '0', [this] { zoom(0); });
+
+    m_window->addShortcut(0, key::F1 + 10,
+        [this] { toggleFullScreen(); });
+
+    m_window->addShortcut(ctrl, key::Tab,
+        [this] { cycleTab(1); });
+
+    m_window->addShortcut(ctrlShift, key::Tab,
+        [this] { cycleTab(-1); });
 }
 
 void TerminalWindow::buildMainMenu()

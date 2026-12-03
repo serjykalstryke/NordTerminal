@@ -7,6 +7,9 @@
 
 #include "ui/application.h"
 #include "ui/menu.h"
+#include "ui/keys.h"
+#include "ui/window.h"
+#include "session.h"
 
 #include "scenario.h"
 
@@ -33,4 +36,47 @@ TEST(MenuTest, EachWindowShowsItsMenusInTheMenuBar)
     ui::Application::instance()->languageChanged.emit();
     ASSERT_TRUE(first.window().mainMenu());
     EXPECT_EQ(first.window().mainMenu()->submenu(0)->role(), ui::MenuRole::Application);
+}
+
+TEST(MenuTest, ShortcutsWorkWithoutMainMenu)
+{
+    Scenario scenario;
+    ui::TestDriver& driver = scenario.open(scenario.shell());
+
+    driver.window().setMainMenu(nullptr);
+    ASSERT_EQ(driver.window().mainMenu(), nullptr);
+
+    const uint32_t ctrl = ui::ControlModifier;
+    const uint32_t ctrlShift = ctrl | ui::ShiftModifier;
+
+    ASSERT_EQ(tabs(driver).size(), 1u);
+
+    TerminalPage* first = shownTab(driver);
+    ASSERT_NE(first, nullptr);
+
+    // Open Find using the keyboard without any main menu.
+    driver.typeKey(ui::key::letter('f'), ctrlShift);
+    ASSERT_TRUE(driver.hasFocus("find:field"));
+
+    // New Tab must also work while Find owns keyboard focus.
+    driver.typeKey(ui::key::letter('t'), ctrlShift);
+    ASSERT_EQ(tabs(driver).size(), 2u);
+
+    TerminalPage* second = shownTab(driver);
+    ASSERT_NE(second, nullptr);
+    ASSERT_NE(second, first);
+
+    driver.typeKey(ui::key::Tab, ctrl);
+    EXPECT_EQ(shownTab(driver), first);
+
+    driver.typeKey(ui::key::Tab, ctrlShift);
+    ASSERT_EQ(shownTab(driver), second);
+
+    ASSERT_TRUE(waitFor([&] {
+        return !second->session().hasActiveProcess();
+    }));
+
+    driver.typeKey(ui::key::letter('w'), ctrlShift);
+    ASSERT_EQ(tabs(driver).size(), 1u);
+    EXPECT_EQ(shownTab(driver), first);
 }
