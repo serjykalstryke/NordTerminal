@@ -72,6 +72,10 @@ public:
 
         m_paper = addChild<PaperSurface>(style);
         m_paper->setName("terminal:paper");
+
+        // Paper is stationary while terminal content scrolls.
+        // Reuse the Toolkit's independent compositing layer.
+        m_paper->setLayered(true);
     }
 
     void setPaperAppearance(Color color, double opacity)
