@@ -1,3 +1,4 @@
+#include "ui/scroll_view.h"
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: MIT
 
@@ -96,6 +97,29 @@ private:
     Windows m_windows{m_settings};
     std::deque<nord::ui::TestDriver> m_drivers;
 };
+
+// Reveal an application control inside a scrollable sidebar,
+ // then interact with it using the same pointer path as the user.
+inline bool clickSidebarAction(
+    nord::ui::TestDriver& driver, const std::string& name)
+{
+    driver.layout();
+
+    const auto* target = driver.find(name);
+    if (!target)
+        return false;
+
+    for (auto* parent = target->parent();
+         parent; parent = parent->parent()) {
+        if (auto* scroll =
+                dynamic_cast<nord::ui::ScrollView*>(parent)) {
+            scroll->ensureDescendantVisible(target);
+            driver.layout();
+        }
+    }
+
+    return driver.click(name);
+}
 
 // The window's tabs, in no particular order.
 inline std::vector<TerminalPage*> tabs(nord::ui::TestDriver& driver)
@@ -203,7 +227,7 @@ inline std::string primarySelection()
 
 inline std::string copied(nord::ui::TestDriver& driver)
 {
-    driver.chooseMenuItem("Edit", "Copy");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:copy"));
     std::string text;
     nord::ui::Clipboard::requestText([&](std::string received) { text = std::move(received); });
     return text;

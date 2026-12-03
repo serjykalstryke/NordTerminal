@@ -103,7 +103,7 @@ private:
     void applySettings();
     void retranslate();
     // The menus the menu bar shows while the window is active.
-    void buildMainMenu();
+    void buildToolsMenu();
     void registerShortcuts();
     // Every window of this process, each asking first about running programs.
     void quitApplication();
@@ -124,7 +124,7 @@ private:
     Windows& m_windows;
     TerminalSettings& m_settings;
     // The window shows it until the window goes, so it outlives the window.
-    std::unique_ptr<nord::ui::Menu> m_mainMenu;
+    std::unique_ptr<nord::ui::Menu> m_toolsMenu;
     std::unique_ptr<nord::ui::Window> m_window;
     Content* m_content = nullptr;
     Overlay* m_overlay = nullptr;

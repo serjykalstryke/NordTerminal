@@ -185,6 +185,11 @@ public:
                     }));
             });
 
+        tools = addAction(
+            "actions:tools", tr("Terminal Tools"), [this] {
+                m_owner->m_toolsMenu->popupFor(tools);
+            });
+
         settings = sidebar->addChild<Button>(tr("Settings"));
         settings->setName("actions:settings");
         settings->setLayoutHints({.fillWidth = true});
@@ -214,6 +219,7 @@ public:
     Button* selectAll;
     Button* find;
     Button* sessionActions;
+    Button* tools;
     Button* settings;
 
     void retranslateControls()
@@ -227,6 +233,7 @@ public:
         selectAll->setText(tr("Select All"));
         find->setText(tr("Find"));
         sessionActions->setText(tr("Session Actions"));
+        tools->setText(tr("Terminal Tools"));
         settings->setText(tr("Settings"));
     }
 
@@ -527,7 +534,7 @@ TerminalWindow::TerminalWindow(Windows& windows, TerminalSettings& settings, Opt
     m_connections.push_back(m_settings.changed.connect([this] { applySettings(); }));
     m_connections.push_back(Application::instance()->languageChanged.connect([this] { retranslate(); }));
     applySettings();
-    buildMainMenu();
+    buildToolsMenu();
     registerShortcuts();
 
     if (options.detachedPage) {
@@ -607,7 +614,7 @@ void TerminalWindow::retranslate()
         m_tabMenu->close();
     m_tabMenu.reset();
     m_content->retranslateControls();
-    buildMainMenu();
+    buildToolsMenu();
     for (TerminalPage* page : m_pages)
         page->retranslate();
     if (m_settingsDialog)
@@ -819,7 +826,39 @@ void TerminalWindow::openTabMenu(int index, PointF position)
     if (!m_tabMenu)
         m_tabMenu = std::make_unique<Menu>();
     m_tabMenu->clear();
-    m_tabMenu->addItem(tr("Rename Tab…"), [this] { m_content->tabBar->startRename(m_tabMenuIndex); });
+    m_tabMenu->addItem(tr("Rename Tab…"), [this] {
+        m_content->tabBar->startRename(m_tabMenuIndex);
+    });
+
+    m_tabMenu->addSeparator();
+
+    const size_t previous = m_tabMenu->addItem(
+        tr("Show Previous Tab"), [this] { cycleTab(-1); });
+
+    const size_t next = m_tabMenu->addItem(
+        tr("Show Next Tab"), [this] { cycleTab(1); });
+
+    const size_t moveUp = m_tabMenu->addItem(
+        tr("Move Session Up"), [this] {
+            moveTab(m_tabMenuIndex, m_tabMenuIndex - 1);
+        });
+
+    const size_t moveDown = m_tabMenu->addItem(
+        tr("Move Session Down"), [this] {
+            moveTab(m_tabMenuIndex, m_tabMenuIndex + 1);
+        });
+
+    m_tabMenu->setItemEnabled(previous, tabCount() > 1);
+    m_tabMenu->setItemEnabled(next, tabCount() > 1);
+    m_tabMenu->setItemEnabled(moveUp, index > 0);
+    m_tabMenu->setItemEnabled(moveDown, index < tabCount() - 1);
+
+    m_tabMenu->setItemKeyEquivalent(previous, "Tab",
+        ControlModifier | ShiftModifier);
+
+    m_tabMenu->setItemKeyEquivalent(next, "Tab",
+        ControlModifier);
+
     m_tabMenu->addSeparator();
     m_tabMenu->addItem(tr("Close Tab"), [this] { closeProtection(m_tabMenuIndex); });
     if (tabCount() > 1)
@@ -1053,121 +1092,112 @@ void TerminalWindow::registerShortcuts()
         [this] { cycleTab(-1); });
 }
 
-void TerminalWindow::buildMainMenu()
+void TerminalWindow::buildToolsMenu()
 {
+    // Never publish a global application menu.
     m_window->setMainMenu(nullptr);
-    m_mainMenu = std::make_unique<Menu>();
-    const uint32_t ctrlShift = nord::ui::ControlModifier | nord::ui::ShiftModifier;
 
-    Menu* application = m_mainMenu->addSubmenu(tr("Terminal"));
-    application->setRole(MenuRole::Application);
-    application->addItem(tr("About Terminal"), [this] { showAbout(); });
-    application->addSeparator();
-    application->addItem(tr("Settings…"), [this] { showSettings(); });
-    application->addSeparator();
-    application->addItem(tr("Hide Terminal"), [this] { m_window->hideApplication(); });
-    application->addSeparator();
-    application->addItem(tr("Quit Terminal"), [this] { quitApplication(); });
+    if (m_toolsMenu)
+        m_toolsMenu->close();
 
-    Menu* shell = m_mainMenu->addSubmenu(tr("Shell"));
-    const size_t newWindow = shell->addItem(tr("New Window"), [this] { this->newWindow(); });
-    shell->setItemKeyEquivalent(newWindow, "n", ctrlShift);
-    const size_t newTab = shell->addItem(tr("New Tab"), [this] { openNewTab(); });
-    shell->setItemKeyEquivalent(newTab, "t", ctrlShift);
-    shell->addSeparator();
-    shell->addItem(tr("Open File Manager"), [this] {
+    m_toolsMenu = std::make_unique<Menu>();
+
+    Menu* tools = m_toolsMenu.get();
+
+    const uint32_t ctrl = ControlModifier;
+    const uint32_t ctrlShift = ctrl | ShiftModifier;
+
+    const size_t newWindow = tools->addItem(
+        tr("New Window"), [this] { this->newWindow(); });
+
+    tools->setItemKeyEquivalent(newWindow, "n", ctrlShift);
+
+    tools->addItem(tr("Open File Manager"), [this] {
         if (TerminalPage* page = currentPage())
             ProcessHelper::openFileManager(page->session().currentDir());
     });
-    shell->addSeparator();
-    const size_t rename = shell->addItem(tr("Rename Tab…"), [this] {
-        if (currentPage())
-            m_content->tabBar->startRename(m_currentIndex);
-    });
-    shell->addSeparator();
-    const size_t closeTab = shell->addItem(tr("Close Tab"), [this] { closeCurrentTab(); });
-    shell->setItemKeyEquivalent(closeTab, "w", ctrlShift);
-    const size_t closeOthers = shell->addItem(tr("Close Other Tabs"), [this] { closeOtherTabs(m_currentIndex); });
-    const size_t closeWindow = shell->addItem(tr("Close Window"), [this] { close(); });
-    shell->setItemKeyEquivalent(closeWindow, "q", ctrlShift);
-    shell->onAboutToShow = [this, shell, rename, closeOthers] {
-        shell->setItemEnabled(rename, currentPage() != nullptr);
-        shell->setItemEnabled(closeOthers, tabCount() > 1);
-    };
 
-    Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
-    const size_t copy = edit->addItem(tr("Copy"), [this] {
-        if (TerminalPage* page = currentPage())
-            page->terminal()->copyClipboard();
-    });
-    edit->setItemKeyEquivalent(copy, "c", ctrlShift);
-    const size_t paste = edit->addItem(tr("Paste"), [this] {
-        if (TerminalPage* page = currentPage())
-            page->terminal()->pasteClipboard();
-    });
-    edit->setItemKeyEquivalent(paste, "v", ctrlShift);
-    const size_t selectAll = edit->addItem(tr("Select All"), [this] {
-        if (TerminalPage* page = currentPage())
-            page->terminal()->selectAll();
-    });
-    edit->setItemKeyEquivalent(selectAll, "a", ctrlShift);
-    edit->addSeparator();
-    const size_t find = edit->addItem(tr("Find…"), [this] {
-        if (TerminalPage* page = currentPage())
-            page->openFind();
-    });
-    edit->setItemKeyEquivalent(find, "f", ctrlShift);
-    edit->addSeparator();
-    const size_t clearAll = edit->addItem(tr("Clear Screen and Scrollback"), [this] {
-        if (TerminalPage* page = currentPage())
-            page->session().clearScreenAndScrollback();
-    });
-    edit->setItemKeyEquivalent(clearAll, "k", ctrlShift);
-    const size_t clearScrollback = edit->addItem(tr("Clear Scrollback"), [this] {
-        if (TerminalPage* page = currentPage())
-            page->session().clearScrollback();
-    });
-    edit->addItem(tr("Reset Terminal"), [this] {
+    tools->addSeparator();
+
+    const size_t clearAll = tools->addItem(
+        tr("Clear Screen and Scrollback"), [this] {
+            if (TerminalPage* page = currentPage())
+                page->session().clearScreenAndScrollback();
+        });
+
+    tools->setItemKeyEquivalent(clearAll, "k", ctrlShift);
+
+    const size_t clearScrollback = tools->addItem(
+        tr("Clear Scrollback"), [this] {
+            if (TerminalPage* page = currentPage())
+                page->session().clearScrollback();
+        });
+
+    tools->addItem(tr("Reset Terminal"), [this] {
         if (TerminalPage* page = currentPage())
             page->session().resetTerminal();
     });
-    edit->onAboutToShow = [this, edit, copy, clearScrollback] {
+
+    tools->addSeparator();
+
+    const size_t bigger = tools->addItem(
+        tr("Bigger"), [this] { zoom(1); });
+
+    const size_t smaller = tools->addItem(
+        tr("Smaller"), [this] { zoom(-1); });
+
+    const size_t actualSize = tools->addItem(
+        tr("Actual Size"), [this] { zoom(0); });
+
+    tools->setItemKeyEquivalent(bigger, "=", ctrl);
+    tools->setItemKeyEquivalent(smaller, "-", ctrl);
+    tools->setItemKeyEquivalent(actualSize, "0", ctrl);
+
+    const size_t fullScreen = tools->addItem(
+        tr("Enter Full Screen"), [this] { toggleFullScreen(); });
+
+    tools->setItemKeyEquivalent(fullScreen, "F11", 0);
+
+    tools->addSeparator();
+
+    tools->addItem(tr("Minimize"), [this] {
+        m_window->minimize();
+    });
+
+    tools->addItem(tr("Zoom"), [this] {
+        m_window->setMaximized(!m_window->states().maximized);
+    });
+
+    tools->addItem(tr("Hide Terminal"), [this] {
+        m_window->hideApplication();
+    });
+
+    const size_t closeWindow = tools->addItem(
+        tr("Close Window"), [this] { close(); });
+
+    tools->setItemKeyEquivalent(closeWindow, "q", ctrlShift);
+
+    tools->addSeparator();
+
+    tools->addItem(tr("About Terminal"), [this] {
+        showAbout();
+    });
+
+    tools->addItem(tr("Quit Terminal"), [this] {
+        quitApplication();
+    });
+
+    tools->onAboutToShow = [
+        this, tools, clearScrollback, fullScreen
+    ] {
         TerminalPage* page = currentPage();
-        edit->setItemEnabled(copy, page && page->terminal()->hasSelection());
-        edit->setItemEnabled(clearScrollback, page && page->terminal()->scrollbarMaximum() > 0);
-    };
 
-    Menu* view = m_mainMenu->addSubmenu(tr("View"));
-    const size_t bigger = view->addItem(tr("Bigger"), [this] { zoom(1); });
-    view->setItemKeyEquivalent(bigger, "=", nord::ui::ControlModifier);
-    const size_t smaller = view->addItem(tr("Smaller"), [this] { zoom(-1); });
-    view->setItemKeyEquivalent(smaller, "-", nord::ui::ControlModifier);
-    const size_t actualSize = view->addItem(tr("Actual Size"), [this] { zoom(0); });
-    view->setItemKeyEquivalent(actualSize, "0", nord::ui::ControlModifier);
-    view->addSeparator();
-    const size_t fullScreen = view->addItem(tr("Enter Full Screen"), [this] { toggleFullScreen(); });
-    view->setItemKeyEquivalent(fullScreen, "F11", 0);
-    view->onAboutToShow = [this, view, fullScreen] {
-        view->setItemText(fullScreen, isFullScreen() ? tr("Exit Full Screen") : tr("Enter Full Screen"));
-    };
+        tools->setItemEnabled(clearScrollback,
+            page && page->terminal()->scrollbarMaximum() > 0);
 
-    Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
-    windowMenu->setRole(MenuRole::Windows);
-    windowMenu->addItem(tr("Minimize"), [this] { m_window->minimize(); });
-    windowMenu->addItem(tr("Zoom"), [this] { m_window->setMaximized(!m_window->states().maximized); });
-    windowMenu->addSeparator();
-    const size_t previousTab = windowMenu->addItem(tr("Show Previous Tab"), [this] { cycleTab(-1); });
-    windowMenu->setItemKeyEquivalent(previousTab, "Tab", ctrlShift);
-    const size_t nextTab = windowMenu->addItem(tr("Show Next Tab"), [this] { cycleTab(1); });
-    windowMenu->setItemKeyEquivalent(nextTab, "Tab", nord::ui::ControlModifier);
-    const size_t moveLeft = windowMenu->addItem(tr("Move Tab Left"), [this] { moveCurrentTab(-1); });
-    const size_t moveRight = windowMenu->addItem(tr("Move Tab Right"), [this] { moveCurrentTab(1); });
-    windowMenu->onAboutToShow = [this, windowMenu, previousTab, nextTab, moveLeft, moveRight] {
-        windowMenu->setItemEnabled(previousTab, tabCount() > 1);
-        windowMenu->setItemEnabled(nextTab, tabCount() > 1);
-        windowMenu->setItemEnabled(moveLeft, m_currentIndex > 0);
-        windowMenu->setItemEnabled(moveRight, m_currentIndex >= 0 && m_currentIndex < tabCount() - 1);
+        tools->setItemText(fullScreen,
+            isFullScreen()
+                ? tr("Exit Full Screen")
+                : tr("Enter Full Screen"));
     };
-
-    m_window->setMainMenu(m_mainMenu.get());
 }

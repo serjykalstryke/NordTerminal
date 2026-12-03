@@ -95,10 +95,11 @@ TEST(TabsTest, ManyTabsOpenAndClose)
     Scenario scenario;
     ui::TestDriver& driver = scenario.open(scenario.shell());
     for (int i = 0; i < 50; ++i) {
-        driver.chooseMenuItem("Shell", "New Tab");
+        EXPECT_TRUE(clickSidebarAction(driver, "tabs:new"));
         // Until its shell has the terminal, closing the tab would ask first.
         ASSERT_TRUE(waitFor([&] { return !shownTab(driver)->session().hasActiveProcess(); })) << i;
-        driver.chooseMenuItem("Shell", "Close Tab");
+        EXPECT_TRUE(clickSidebarAction(driver, "actions:tab"));
+        EXPECT_TRUE(driver.choosePopupItem("Close Tab"));
     }
     EXPECT_EQ(tabs(driver).size(), 1u);
 }
@@ -107,7 +108,7 @@ TEST(TabsTest, ShellExitClosesItsTab)
 {
     Scenario scenario;
     ui::TestDriver& driver = scenario.open(scenario.shell());
-    driver.chooseMenuItem("Shell", "New Tab");
+    EXPECT_TRUE(clickSidebarAction(driver, "tabs:new"));
     ASSERT_EQ(tabs(driver).size(), 2u);
     run(driver, "exit 0");
     EXPECT_TRUE(waitFor([&] { return tabs(driver).size() == 1; }));
@@ -121,10 +122,11 @@ TEST(TabsTest, CloseOtherTabsKeepsTheChosenTab)
     ASSERT_NE(busy, nullptr);
     run(driver, "sleep 30");
     ASSERT_TRUE(waitFor([&] { return runsSleep(busy); }));
-    driver.chooseMenuItem("Shell", "New Tab");
+    EXPECT_TRUE(clickSidebarAction(driver, "tabs:new"));
     ASSERT_EQ(tabs(driver).size(), 2u);
 
-    driver.chooseMenuItem("Shell", "Close Other Tabs");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:tab"));
+    EXPECT_TRUE(driver.choosePopupItem("Close Other Tabs"));
     scenario.confirm(driver);
     ASSERT_EQ(tabs(driver).size(), 1u);
     ASSERT_NE(shownTab(driver), nullptr);
@@ -140,11 +142,12 @@ TEST(TabsTest, CloseOtherTabsAfterTheKeptTabEnded)
     ASSERT_NE(busy, nullptr);
     run(driver, "sleep 30");
     ASSERT_TRUE(waitFor([&] { return runsSleep(busy); }));
-    driver.chooseMenuItem("Shell", "New Tab");
+    EXPECT_TRUE(clickSidebarAction(driver, "tabs:new"));
     ASSERT_EQ(tabs(driver).size(), 2u);
     run(driver, "sleep 1; exit");
 
-    driver.chooseMenuItem("Shell", "Close Other Tabs");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:tab"));
+    EXPECT_TRUE(driver.choosePopupItem("Close Other Tabs"));
     ASSERT_TRUE(waitFor([&] { return tabs(driver).size() == 1; }));
     scenario.confirm(driver);
     ASSERT_EQ(tabs(driver).size(), 1u);
@@ -160,28 +163,30 @@ TEST(TabsTest, LanguageChangeKeepsTheShellsAndTheSearch)
     ASSERT_NE(busy, nullptr);
     run(driver, "sleep 30");
     ASSERT_TRUE(waitFor([&] { return runsSleep(busy); }));
-    driver.chooseMenuItem("Shell", "New Tab");
+    EXPECT_TRUE(clickSidebarAction(driver, "tabs:new"));
     ASSERT_EQ(tabs(driver).size(), 2u);
     TerminalPage* page = shownTab(driver);
     ASSERT_NE(page, busy);
     term::Session* session = &page->session();
     term::TerminalView* terminal = page->terminal();
 
-    driver.chooseMenuItem("Shell", "Rename Tab…");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:tab"));
+    EXPECT_TRUE(driver.choosePopupItem("Rename Tab…"));
     driver.typeText("Build");
     driver.typeKey(ui::key::Return);
     EXPECT_EQ(driver.text("header:title"), "Build");
-    driver.chooseMenuItem("Edit", "Find…");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:find"));
     EXPECT_TRUE(driver.hasFocus("find:field"));
     driver.typeText("needle");
 
-    driver.chooseMenuItem("Terminal", "Settings…");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:settings"));
     ui::TestDriver& settings = scenario.dialog(driver);
     ASSERT_NE(&settings.window(), &driver.window());
     const ui::View* settingsContent = settings.find("settings:content");
     ASSERT_NE(settingsContent, nullptr);
 
-    driver.chooseMenuItem("Shell", "Close Other Tabs");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:tab"));
+    EXPECT_TRUE(driver.choosePopupItem("Close Other Tabs"));
 
     ui::Application::instance()->languageChanged.emit();
     ASSERT_EQ(tabs(driver).size(), 2u);
@@ -214,7 +219,7 @@ TEST(TabsTest, NewTabsStartInTheDirectoryTheShellReported)
         EXPECT_TRUE(waitFor([&] { return shows(driver, "ready"); }));
         TerminalPage* first = shownTab(driver);
         EXPECT_TRUE(waitFor([&] { return first->session().foregroundProcessName() == "sleep"; }));
-        driver.chooseMenuItem("Shell", "New Tab");
+        EXPECT_TRUE(clickSidebarAction(driver, "tabs:new"));
         std::string directory;
         const bool started = waitFor([&] {
             TerminalPage* added = shownTab(driver);

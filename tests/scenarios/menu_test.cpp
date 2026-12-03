@@ -15,27 +15,47 @@
 
 using namespace nord;
 
-TEST(MenuTest, EachWindowShowsItsMenusInTheMenuBar)
+TEST(MenuTest, EachWindowUsesLocalSidebarActions)
 {
     Scenario scenario;
     ui::TestDriver& first = scenario.open(scenario.shell());
     ui::TestDriver& second = scenario.open(scenario.shell());
+
+    const std::vector<std::string> controls{
+        "window:sidebar",
+        "window:controls",
+        "tabs:new",
+        "actions:copy",
+        "actions:paste",
+        "actions:select-all",
+        "actions:find",
+        "actions:tab",
+        "actions:tools",
+        "actions:settings"
+    };
+
     for (ui::TestDriver* driver : {&first, &second}) {
-        ui::Menu* menu = driver->window().mainMenu();
-        ASSERT_TRUE(menu);
-        const std::vector<ui::MenuRole> roles{ui::MenuRole::Application, ui::MenuRole::None, ui::MenuRole::None,
-                                              ui::MenuRole::None, ui::MenuRole::Windows};
-        for (size_t i = 0; i < roles.size(); ++i) {
-            ASSERT_TRUE(menu->submenu(i)) << i;
-            EXPECT_EQ(menu->submenu(i)->role(), roles[i]) << i;
-        }
-        EXPECT_FALSE(menu->submenu(roles.size()));
+        EXPECT_EQ(driver->window().mainMenu(), nullptr);
+
+        for (const auto& name : controls)
+            EXPECT_NE(driver->find(name), nullptr) << name;
     }
-    EXPECT_NE(first.window().mainMenu(), second.window().mainMenu());
 
     ui::Application::instance()->languageChanged.emit();
-    ASSERT_TRUE(first.window().mainMenu());
-    EXPECT_EQ(first.window().mainMenu()->submenu(0)->role(), ui::MenuRole::Application);
+
+    EXPECT_EQ(first.window().mainMenu(), nullptr);
+    EXPECT_EQ(second.window().mainMenu(), nullptr);
+
+    for (const auto& name : controls)
+        EXPECT_NE(first.find(name), nullptr) << name;
+
+    ASSERT_TRUE(clickSidebarAction(first, "actions:tools"));
+    ASSERT_TRUE(first.choosePopupItem("Actual Size"));
+
+    ASSERT_TRUE(clickSidebarAction(first, "tabs:new"));
+
+    EXPECT_EQ(tabs(first).size(), 2u);
+    EXPECT_EQ(tabs(second).size(), 1u);
 }
 
 TEST(MenuTest, ShortcutsWorkWithoutMainMenu)
@@ -43,7 +63,6 @@ TEST(MenuTest, ShortcutsWorkWithoutMainMenu)
     Scenario scenario;
     ui::TestDriver& driver = scenario.open(scenario.shell());
 
-    driver.window().setMainMenu(nullptr);
     ASSERT_EQ(driver.window().mainMenu(), nullptr);
 
     const uint32_t ctrl = ui::ControlModifier;

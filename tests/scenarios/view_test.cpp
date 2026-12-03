@@ -23,7 +23,7 @@ TEST(ViewTest, FindGoesFromNewestToOlderWithSmartCase)
     ui::TestDriver& driver = scenario.open(printer(scenario, "Needle one\\r\\nneedle two\\r\\nNEEDLE three\\r\\n"));
     ASSERT_TRUE(waitFor([&] { return shows(driver, "NEEDLE three"); }));
 
-    driver.chooseMenuItem("Edit", "Find…");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:find"));
     ASSERT_TRUE(driver.hasFocus("find:field"));
     driver.typeText("needle");
     EXPECT_EQ(selection(driver), "NEEDLE");
@@ -34,7 +34,7 @@ TEST(ViewTest, FindGoesFromNewestToOlderWithSmartCase)
 
     // A capital letter makes the search match case.
     driver.typeKey(ui::key::Escape);
-    driver.chooseMenuItem("Edit", "Find…");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:find"));
     driver.typeText("Needle");
     EXPECT_EQ(selection(driver), "Needle");
     driver.typeKey(ui::key::Return);
@@ -46,8 +46,8 @@ TEST(ViewTest, SelectAllCopiesTheText)
     Scenario scenario;
     ui::TestDriver& driver = scenario.open(printer(scenario, "first line\\r\\nsecond line\\r\\n"));
     ASSERT_TRUE(waitFor([&] { return shows(driver, "second line"); }));
-    driver.chooseMenuItem("Edit", "Select All");
-    driver.chooseMenuItem("Edit", "Copy");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:select-all"));
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:copy"));
     std::string copied;
     ui::Clipboard::requestText([&](std::string text) { copied = std::move(text); });
     EXPECT_EQ(copied, "first line\nsecond line");

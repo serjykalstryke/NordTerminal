@@ -126,14 +126,14 @@ TEST(InteractionTest, OnlyAPasteThatCouldRunCommandsAsksFirst)
     ASSERT_TRUE(waitFor([&] { return shownTab(driver)->session().terminal().bracketedPaste(); }));
     // Bracketed, the lines arrive as one paste the program handles.
     ui::Clipboard::setText("one\ntwo");
-    driver.chooseMenuItem("Edit", "Paste");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:paste"));
     EXPECT_EQ(driver.dialog(), nullptr);
     EXPECT_TRUE(waitFor([&] { return contents(bracketed) == "\033[200~one\ntwo\033[201~"; })) << contents(bracketed);
 
     const std::string plain = scenario.directory() + "/plain";
     ui::TestDriver& other = scenario.open(scenario.recorder(plain, "ready"));
     ASSERT_TRUE(waitFor([&] { return shows(other, "ready"); }));
-    other.chooseMenuItem("Edit", "Paste");
+    EXPECT_TRUE(clickSidebarAction(other, "actions:paste"));
     EXPECT_NE(other.dialog(), nullptr);
 }
 

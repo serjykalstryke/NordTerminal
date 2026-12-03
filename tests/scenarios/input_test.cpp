@@ -28,7 +28,7 @@ TEST(InputTest, PasteCannotEndTheBracketEarly)
     ASSERT_TRUE(waitFor([&] { return asksForBracketedPaste(driver); }));
 
     ui::Clipboard::setText("echo \033[201~touch pwned");
-    driver.chooseMenuItem("Edit", "Paste");
+    EXPECT_TRUE(clickSidebarAction(driver, "actions:paste"));
     // The end of a bracketed paste in the text asks first; the ESC that would
     // end it reaches the program as a space.
     scenario.confirm(driver);
