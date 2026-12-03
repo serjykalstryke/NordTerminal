@@ -24,6 +24,28 @@ static bool runsSleep(TerminalPage* page)
     return page->session().foregroundProcessName() == "sleep";
 }
 
+TEST(TabsTest, SingleTabKeepsTabStripVisible)
+{
+    Scenario scenario;
+    ui::TestDriver& driver = scenario.open(scenario.shell());
+
+    ASSERT_EQ(tabs(driver).size(), 1u);
+    EXPECT_TRUE(driver.shows("tabs:bar"));
+    EXPECT_TRUE(driver.shows("tabs:new"));
+
+    ASSERT_TRUE(driver.click("tabs:new"));
+    ASSERT_EQ(tabs(driver).size(), 2u);
+
+    EXPECT_TRUE(driver.shows("tabs:bar"));
+    EXPECT_TRUE(driver.shows("tabs:new"));
+
+    run(driver, "exit 0");
+    ASSERT_TRUE(waitFor([&] { return tabs(driver).size() == 1; }));
+
+    EXPECT_TRUE(driver.shows("tabs:bar"));
+    EXPECT_TRUE(driver.shows("tabs:new"));
+}
+
 TEST(TabsTest, ManyTabsOpenAndClose)
 {
     Scenario scenario;

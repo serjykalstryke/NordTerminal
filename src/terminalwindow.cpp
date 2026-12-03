@@ -44,7 +44,7 @@ namespace strings = nord::base::strings;
 
 static constexpr double kHeaderHeight = 32;
 static constexpr double kWindowControlSize = 16;
-// The tab bar's row under the header, shown with more than one tab: its
+// The persistent tab bar's row under the header: its
 // track as far under the window controls as they are from the top.
 static constexpr double kTabBarHeight = 34;
 static constexpr double kTrackBottom = 4;
@@ -56,7 +56,7 @@ static constexpr double kNewTabButtonSize = 28;
 static constexpr double kNewTabStartGap = 2;
 static constexpr double kNewTabEndMargin = 10;
 
-// The header, the tab bar's row under it with more than one tab, and the
+// The header, the persistent tab bar's row under it, and the
 // tabs' pages, the current one shown under both.
 class TerminalWindow::Content : public View
 {
@@ -73,11 +73,11 @@ public:
         const double spacing = Theme::current().smallSpacing;
         tabBar->setTrackInsets({spacing, 0, kNewTabStartGap + kNewTabButtonSize + kNewTabEndMargin, kTrackBottom});
         tabBar->setPressedFeedback(true);
-        tabBar->setVisible(false);
+        tabBar->setVisible(true);
         newTab = addChild<HeaderButton>("add", kNewTabButtonSize);
         newTab->setName("tabs:new");
         newTab->setPlateAlphas({0.05, 0.10}, {0.05, 0.10});
-        newTab->setVisible(false);
+        newTab->setVisible(true);
         header = addChild<WindowHeader>(kHeaderHeight);
         header->setButtonMargin(0);
         header->setButtonsCentered(true);
@@ -88,9 +88,8 @@ public:
     WindowTabBar* tabBar;
     HeaderButton* newTab;
     View* pages;
-    bool tabsShown = false;
 
-    double barsHeight() const { return kHeaderHeight + (tabsShown ? kTabBarHeight : 0); }
+    double barsHeight() const { return kHeaderHeight + kTabBarHeight; }
 
 protected:
     void layout() override
@@ -98,10 +97,7 @@ protected:
         const double width = geometry().width;
         const double height = geometry().height;
         header->setGeometry({0, 0, width, kHeaderHeight});
-        tabBar->setVisible(tabsShown);
-        const double tabBarHeight = tabsShown ? kTabBarHeight : 0;
-        tabBar->setGeometry({0, kHeaderHeight, width, tabBarHeight});
-        newTab->setVisible(tabsShown);
+        tabBar->setGeometry({0, kHeaderHeight, width, kTabBarHeight});
         newTab->setGeometry({width - kNewTabEndMargin - kNewTabButtonSize,
                              kHeaderHeight + rounding::centeredStart(kTabBarHeight - kTrackBottom, kNewTabButtonSize),
                              kNewTabButtonSize, kNewTabButtonSize});
@@ -497,15 +493,8 @@ void TerminalWindow::updateTitle()
     m_headerContent->title->setText(title);
     m_headerContent->title->setColor(m_window->isActive() ? m_chromeForeground : m_chromeForeground.withAlpha(0.5));
 
-    // A tab being dragged out or in keeps the bar up even with one tab, so
-    // it can be dragged back.
+    // The tab strip remains available regardless of tab count.
     WindowTabBar* tabBar = m_content->tabBar;
-    const bool showTabs = tabCount() > 1 || m_incoming || m_detaching;
-    if (m_content->tabsShown != showTabs) {
-        m_content->tabsShown = showTabs;
-        m_content->requestLayout();
-        m_overlay->requestLayout();
-    }
     for (int i = 0; i < tabCount() && i < tabBar->count(); ++i) {
         const std::string tabTitle = m_pages[size_t(i)]->title();
         if (tabBar->tabTitle(i) != tabTitle)
@@ -877,7 +866,7 @@ void TerminalWindow::buildMainMenu()
     });
     shell->addSeparator();
     const size_t rename = shell->addItem(tr("Rename Tab…"), [this] {
-        if (m_content->tabsShown)
+        if (currentPage())
             m_content->tabBar->startRename(m_currentIndex);
     });
     shell->addSeparator();
@@ -887,7 +876,7 @@ void TerminalWindow::buildMainMenu()
     const size_t closeWindow = shell->addItem(tr("Close Window"), [this] { close(); });
     shell->setItemKeyEquivalent(closeWindow, "q", ctrlShift);
     shell->onAboutToShow = [this, shell, rename, closeOthers] {
-        shell->setItemEnabled(rename, m_content->tabsShown);
+        shell->setItemEnabled(rename, currentPage() != nullptr);
         shell->setItemEnabled(closeOthers, tabCount() > 1);
     };
 
